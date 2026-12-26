@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from functools import lru_cache
 from pathlib import Path
 from typing import List, Optional, Union
 
@@ -12,6 +13,35 @@ from .asr_data import ASRDataSeg, ASRData
 from .base import BaseASR
 
 logger = setup_logger("faster_whisper")
+
+
+@lru_cache(maxsize=1)
+def is_rtx_50_series() -> bool:
+    """检测是否为 RTX 50 系显卡"""
+    try:
+        result = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+            timeout=3,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.debug("无法检测 GPU 型号: %s", e)
+        return False
+
+    if result.returncode != 0:
+        logger.debug("nvidia-smi 检测失败: %s", result.stderr.strip())
+        return False
+
+    for gpu_name in result.stdout.splitlines():
+        gpu_name = gpu_name.strip()
+        if re.search(r"rtx\s*50\d{2}", gpu_name, re.IGNORECASE):
+            logger.info("检测到 RTX 50 系显卡: %s", gpu_name)
+            return True
+    return False
 
 
 class FasterWhisperASR(BaseASR):
@@ -187,21 +217,36 @@ class FasterWhisperASR(BaseASR):
         # 完成的提示音
         cmd.extend(["--beep_off"])
 
+        # 检测 50 系显卡，添加 compute_type 参数
+        if is_rtx_50_series():
+            cmd.extend(["--compute_type", "float16"])
+
         return cmd
 
     def _make_segments(self, resp_data: str) -> list[ASRDataSeg]:
         asr_data = ASRData.from_srt(resp_data)
-        # 过滤掉纯音乐标记
+
+        # 幻觉文本关键词列表
+        hallucination_keywords = [
+            "请不吝点赞 订阅 转发",
+            "打赏支持明镜",
+        ]
+
+        # 过滤掉音乐标记和幻觉文本
         filtered_segments = []
         for seg in asr_data.segments:
             text = seg.text.strip()
-            if not (
-                text.startswith("【")
-                or text.startswith("[")
-                or text.startswith("(")
-                or text.startswith("（")
-            ):
-                filtered_segments.append(seg)
+
+            # 跳过音乐标记
+            if text.startswith(("【", "[", "(", "（")):
+                continue
+
+            # 跳过包含幻觉关键词的文本
+            if any(keyword in text for keyword in hallucination_keywords):
+                continue
+
+            filtered_segments.append(seg)
+
         return filtered_segments
 
     def _run(self, callback=None) -> str:
