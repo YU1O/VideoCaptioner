@@ -12,8 +12,7 @@ from PyQt5.QtWidgets import (
     QFileDialog,
     QSizePolicy,
 )
-from PyQt5.QtGui import QDesktopServices, QColor, QFont
-from PyQt5.QtCore import QUrl
+from PyQt5.QtGui import QColor, QFont
 from qfluentwidgets import (
     ComboBox,
     PushButton,
@@ -38,6 +37,7 @@ from app.core.entities import (
     SupportedSubtitleFormats,
 )
 from app.core.entities import BatchTaskType, BatchTaskStatus
+from app.core.utils.platform_utils import open_folder
 
 
 class BatchProcessInterface(QWidget):
@@ -162,6 +162,22 @@ class BatchProcessInterface(QWidget):
 
     def add_files(self, file_paths):
         task_type = BatchTaskType(self.task_type_combo.currentText())
+
+        # 展开文件夹为其中的文件（最多 3 层深度）
+        max_depth = 3
+        expanded = []
+        for path in file_paths:
+            if os.path.isdir(path):
+                for root, dirs, files in os.walk(path):
+                    rel = os.path.relpath(root, path)
+                    depth = 0 if rel == "." else rel.count(os.sep) + 1
+                    if depth >= max_depth:
+                        dirs.clear()
+                        continue
+                    expanded.extend(os.path.join(root, f) for f in files)
+            else:
+                expanded.append(path)
+        file_paths = expanded
 
         # 检查文件是否存在并收集不存在的文件
         non_existent_files = []
@@ -324,7 +340,7 @@ class BatchProcessInterface(QWidget):
             output_dir = file_dir
 
         # 打开文件夹
-        QDesktopServices.openUrl(QUrl.fromLocalFile(output_dir))
+        open_folder(output_dir)
 
     def update_task_progress(self, file_path: str, progress: int, status: str):
         for row in range(self.task_table.rowCount()):
