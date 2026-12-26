@@ -38,7 +38,7 @@ class WhisperAPI(BaseASR):
 
         # 优先使用传入的参数,否则使用环境变量
         self.base_url = base_url
-        self.api_key = api_key
+        self.api_key = (api_key or "").strip()
 
         if not self.base_url or not self.api_key:
             raise ValueError("必须设置 OPENAI_BASE_URL 和 OPENAI_API_KEY")
