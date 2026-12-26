@@ -1,8 +1,14 @@
 import datetime
+import uuid
 from dataclasses import dataclass, field
 from enum import Enum
 from random import randint
 from typing import List, Optional
+
+
+def _generate_task_id() -> str:
+    """生成 8 位任务 ID"""
+    return uuid.uuid4().hex[:8]
 
 
 class SupportedAudioFormats(Enum):
@@ -271,6 +277,7 @@ class TargetLanguageEnum(Enum):
 class TranscribeLanguageEnum(Enum):
     """转录语言"""
 
+    AUTO = "自动检测"
     ENGLISH = "英语"
     CHINESE = "中文"
     JAPANESE = "日本語"
@@ -395,6 +402,7 @@ class FasterWhisperModelEnum(Enum):
 
 
 LANGUAGES = {
+    "自动检测": "",
     "英语": "en",
     "中文": "zh",
     "日本語": "ja",
@@ -510,6 +518,70 @@ LANGUAGES = {
 
 
 @dataclass
+class ASRLanguageCapability:
+    """ASR语言支持能力"""
+
+    supported_languages: list[TranscribeLanguageEnum]
+    supports_auto: bool
+
+
+def _get_all_languages_except_auto() -> list[TranscribeLanguageEnum]:
+    """获取除 AUTO 外的所有语言"""
+    return [lang for lang in TranscribeLanguageEnum if lang != TranscribeLanguageEnum.AUTO]
+
+
+ASR_LANGUAGE_CAPABILITIES: dict[TranscribeModelEnum, ASRLanguageCapability] = {
+    TranscribeModelEnum.BIJIAN: ASRLanguageCapability(
+        supported_languages=[
+            TranscribeLanguageEnum.CHINESE,
+            TranscribeLanguageEnum.ENGLISH,
+        ],
+        supports_auto=True,
+    ),
+    TranscribeModelEnum.JIANYING: ASRLanguageCapability(
+        supported_languages=[
+            TranscribeLanguageEnum.CHINESE,
+            TranscribeLanguageEnum.ENGLISH,
+        ],
+        supports_auto=True,
+    ),
+    TranscribeModelEnum.FASTER_WHISPER: ASRLanguageCapability(
+        supported_languages=_get_all_languages_except_auto(),
+        supports_auto=True,
+    ),
+    TranscribeModelEnum.WHISPER_CPP: ASRLanguageCapability(
+        supported_languages=_get_all_languages_except_auto(),
+        supports_auto=True,
+    ),
+    TranscribeModelEnum.WHISPER_API: ASRLanguageCapability(
+        supported_languages=_get_all_languages_except_auto(),
+        supports_auto=True,
+    ),
+}
+
+
+def get_asr_language_capability(model: TranscribeModelEnum) -> ASRLanguageCapability:
+    """获取指定模型的语言能力"""
+    return ASR_LANGUAGE_CAPABILITIES.get(
+        model,
+        ASRLanguageCapability(
+            supported_languages=_get_all_languages_except_auto(),
+            supports_auto=True,
+        ),
+    )
+
+
+@dataclass
+class AudioStreamInfo:
+    """音频流信息"""
+
+    index: int  # 音轨在视频中的实际索引（如 0, 1, 2 或 2, 3, 4）
+    codec: str  # 音频编解码器（如 aac, mp3, opus）
+    language: str = ""  # 语言标签（如 eng, chi, deu）
+    title: str = ""  # 音轨标题（可选）
+
+
+@dataclass
 class VideoInfo:
     """视频信息类"""
 
@@ -524,6 +596,7 @@ class VideoInfo:
     audio_codec: str
     audio_sampling_rate: int
     thumbnail_path: str
+    audio_streams: list[AudioStreamInfo] = field(default_factory=list)
 
 
 @dataclass
@@ -595,6 +668,9 @@ class SynthesisConfig:
 class TranscribeTask:
     """转录任务类"""
 
+    # 任务标识
+    task_id: str = field(default_factory=_generate_task_id)
+
     queued_at: Optional[datetime.datetime] = None
     started_at: Optional[datetime.datetime] = None
     completed_at: Optional[datetime.datetime] = None
@@ -608,12 +684,18 @@ class TranscribeTask:
     # 是否需要执行下一个任务（字幕处理）
     need_next_task: bool = False
 
+    # 选中的音轨索引
+    selected_audio_track_index: int = 0
+
     transcribe_config: Optional[TranscribeConfig] = None
 
 
 @dataclass
 class SubtitleTask:
     """字幕任务类"""
+
+    # 任务标识
+    task_id: str = field(default_factory=_generate_task_id)
 
     queued_at: Optional[datetime.datetime] = None
     started_at: Optional[datetime.datetime] = None
@@ -637,6 +719,9 @@ class SubtitleTask:
 class SynthesisTask:
     """视频合成任务类"""
 
+    # 任务标识
+    task_id: str = field(default_factory=_generate_task_id)
+
     queued_at: Optional[datetime.datetime] = None
     started_at: Optional[datetime.datetime] = None
     completed_at: Optional[datetime.datetime] = None
@@ -658,6 +743,9 @@ class SynthesisTask:
 class TranscriptAndSubtitleTask:
     """转录和字幕任务类"""
 
+    # 任务标识
+    task_id: str = field(default_factory=_generate_task_id)
+
     queued_at: Optional[datetime.datetime] = None
     started_at: Optional[datetime.datetime] = None
     completed_at: Optional[datetime.datetime] = None
@@ -675,6 +763,9 @@ class TranscriptAndSubtitleTask:
 @dataclass
 class FullProcessTask:
     """完整处理任务类(转录+字幕+合成)"""
+
+    # 任务标识
+    task_id: str = field(default_factory=_generate_task_id)
 
     queued_at: Optional[datetime.datetime] = None
     started_at: Optional[datetime.datetime] = None

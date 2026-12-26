@@ -8,6 +8,12 @@ from PyQt5.QtCore import QSettings, QThread, pyqtSignal
 from app.common.config import cfg
 from app.core.bk_asr.asr_data import ASRData
 from app.core.entities import SubtitleConfig, SubtitleTask, TranslatorServiceEnum
+from app.core.llm.context import (
+    clear_task_context,
+    generate_task_id,
+    set_task_context,
+    update_stage,
+)
 from app.core.subtitle_processor.split import SubtitleSplitter
 from app.core.subtitle_processor.summarization import SubtitleSummarizer
 from app.core.subtitle_processor.optimize import SubtitleOptimizer
@@ -90,6 +96,11 @@ class SubtitleThread(QThread):
 
             # 字幕文件路径检查、对断句字幕路径进行定义
             subtitle_path = self.task.subtitle_path
+            set_task_context(
+                task_id=self.task.task_id,
+                file_name=Path(subtitle_path).name if subtitle_path else "",
+                stage="split",
+            )
             output_name = (
                 Path(subtitle_path)
                 .stem.replace("【原始字幕】", "")
@@ -152,6 +163,7 @@ class SubtitleThread(QThread):
             self.subtitle_length = len(asr_data.segments)
 
             if subtitle_config.need_optimize:
+                update_stage("optimize")
                 self.progress.emit(0, self.tr("优化字幕..."))
                 logger.info("正在优化字幕...")
                 self.finished_subtitle_length = 0  # 重置计数器
@@ -173,6 +185,7 @@ class SubtitleThread(QThread):
                 TranslatorServiceEnum.GOOGLE: TranslatorType.GOOGLE,
             }
             if subtitle_config.need_translate:
+                update_stage("translate")
                 self.progress.emit(0, self.tr("翻译字幕..."))
                 logger.info("正在翻译字幕...")
                 self.finished_subtitle_length = 0  # 重置计数器
@@ -249,6 +262,8 @@ class SubtitleThread(QThread):
             logger.exception(f"优化失败: {str(e)}")
             self.error.emit(str(e))
             self.progress.emit(100, self.tr("优化失败"))
+        finally:
+            clear_task_context()
 
     def callback(self, result: Dict):
         self.finished_subtitle_length += len(result)
@@ -281,3 +296,87 @@ class SubtitleThread(QThread):
         except Exception as e:
             logger.error(f"停止线程时出错：{str(e)}")
             self.progress.emit(100, self.tr("终止时发生错误"))
+
+
+class RetranslateThread(QThread):
+    """重新翻译选中行的轻量线程"""
+
+    finished = pyqtSignal(dict)  # {key: translated_text}
+    progress = pyqtSignal(int, str)  # (百分比, 状态描述)
+    error = pyqtSignal(str)
+
+    def __init__(
+        self,
+        selected_data: dict,
+        subtitle_config: SubtitleConfig,
+        file_name: str = "",
+    ):
+        super().__init__()
+        self.selected_data = selected_data
+        self.subtitle_config = subtitle_config
+        self.file_name = file_name
+        self.total = len(selected_data)
+        self.done = 0
+
+    def _callback(self, result: Dict):
+        self.done += len(result)
+        pct = min(int(self.done / self.total * 100), 100) if self.total else 100
+        self.progress.emit(pct, self.tr("{0}% 翻译中").format(pct))
+
+    def run(self):
+        set_task_context(
+            task_id=generate_task_id(),
+            file_name=self.file_name,
+            stage="translate",
+        )
+        try:
+            config = self.subtitle_config
+            if not config.target_language:
+                raise Exception("目标语言未配置")
+
+            translator_map = {
+                TranslatorServiceEnum.OPENAI: TranslatorType.OPENAI,
+                TranslatorServiceEnum.DEEPLX: TranslatorType.DEEPLX,
+                TranslatorServiceEnum.BING: TranslatorType.BING,
+                TranslatorServiceEnum.GOOGLE: TranslatorType.GOOGLE,
+            }
+            translator_type = translator_map[config.translator_service]
+
+            # LLM 翻译需要 API 配置
+            if translator_type == TranslatorType.OPENAI:
+                if not (config.base_url and config.api_key and config.llm_model):
+                    raise Exception("LLM API 未配置，请检查 LLM 配置")
+                os.environ["OPENAI_BASE_URL"] = config.base_url
+                os.environ["OPENAI_API_KEY"] = config.api_key
+
+            os.environ["DEEPLX_ENDPOINT"] = config.deeplx_endpoint or ""
+
+            asr_data = ASRData.from_json(self.selected_data)
+
+            translator = TranslatorFactory.create_translator(
+                translator_type=translator_type,
+                thread_num=config.thread_num,
+                batch_num=config.batch_size,
+                target_language=config.target_language,
+                model=config.llm_model or "",
+                custom_prompt=config.custom_prompt_text or "",
+                is_reflect=config.need_reflect,
+                update_callback=self._callback,
+            )
+            asr_data = translator.translate_subtitle(asr_data)
+            if config.need_remove_punctuation:
+                asr_data.remove_punctuation()
+
+            keys = list(self.selected_data.keys())
+            result = {
+                keys[i]: seg.translated_text
+                for i, seg in enumerate(asr_data.segments)
+                if i < len(keys)
+            }
+            self.finished.emit(result)
+
+        except Exception as e:
+            logger.exception(f"重新翻译失败: {e}")
+            self.error.emit(str(e))
+        finally:
+            clear_task_context()

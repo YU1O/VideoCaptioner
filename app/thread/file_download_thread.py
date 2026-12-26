@@ -1,113 +1,238 @@
-import os
-import platform
 import shutil
 import subprocess
+from abc import ABC, abstractmethod
+from pathlib import Path
 
-from PyQt5.QtCore import Qt, QThread, pyqtSignal
+import requests
+from PyQt5.QtCore import QThread, pyqtSignal
 
 from app.config import CACHE_PATH
 from app.core.utils.logger import setup_logger
 
 logger = setup_logger("download_thread")
 
-class FileDownloadThread(QThread):
-    progress = pyqtSignal(float, str)
-    finished = pyqtSignal()
-    error = pyqtSignal(str)
-    
-    def __init__(self, url, save_path):
-        super().__init__()
+
+def _subprocess_kwargs() -> dict:
+    """跨平台的 subprocess 参数"""
+    kwargs = {}
+    if hasattr(subprocess, "CREATE_NO_WINDOW"):
+        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
+    return kwargs
+
+
+class BaseDownloader(ABC):
+    """下载器基类"""
+
+    def __init__(self, url: str, save_path: Path, progress_callback):
         self.url = url
         self.save_path = save_path
+        self.progress_callback = progress_callback
+        self._cancelled = False
+
+    @abstractmethod
+    def download(self) -> bool:
+        """执行下载，返回是否成功"""
+        pass
+
+    def cancel(self):
+        """取消下载"""
+        self._cancelled = True
+
+
+class Aria2Downloader(BaseDownloader):
+    """aria2c 多线程下载器"""
+
+    def __init__(self, url: str, save_path: Path, progress_callback):
+        super().__init__(url, save_path, progress_callback)
         self.process = None
 
-    def run(self):
+    @staticmethod
+    def is_available() -> bool:
+        """检查 aria2c 是否可用"""
+        return shutil.which("aria2c") is not None
+
+    def download(self) -> bool:
+        temp_dir = CACHE_PATH / "aria2c_download_cache"
+        temp_dir.mkdir(parents=True, exist_ok=True)
+        temp_file = temp_dir / self.save_path.name
+
+        cmd = [
+            "aria2c",
+            "--no-conf",
+            "--show-console-readout=false",
+            "--summary-interval=1",
+            "--max-connection-per-server=2",
+            "--split=2",
+            "--connect-timeout=10",
+            "--timeout=10",
+            "--max-tries=2",
+            "--retry-wait=1",
+            "--continue=true",
+            "--auto-file-renaming=false",
+            "--allow-overwrite=true",
+            "--check-certificate=false",
+            f"--dir={temp_dir}",
+            f"--out={temp_file.name}",
+            self.url,
+        ]
+
+        subprocess_args = {
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.PIPE,
+            "universal_newlines": True,
+            "encoding": "utf-8",
+            **_subprocess_kwargs(),
+        }
+
+        logger.info(f"使用 aria2c 下载: {self.url}")
+        self.process = subprocess.Popen(cmd, **subprocess_args)
+
+        while True:
+            if self._cancelled:
+                self.process.terminate()
+                return False
+
+            if self.process.poll() is not None:
+                break
+
+            line = self.process.stdout.readline()
+            self._parse_progress(line)
+
+        if self.process.returncode == 0:
+            self.save_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(temp_file), self.save_path)
+            return True
+        else:
+            error = self.process.stderr.read()
+            logger.error(f"aria2c 下载失败: {error}")
+            return False
+
+    def _parse_progress(self, line: str):
+        """解析 aria2c 输出格式: [#40ca1b 2.4MiB/74MiB(3%) CN:2 DL:3.9MiB ETA:18s]"""
+        if "[#" not in line or "]" not in line:
+            return
+
         try:
-            # 创建缓存下载目录
-            temp_dir = CACHE_PATH / "aria2c_download_cache"
-            temp_dir.mkdir(parents=True, exist_ok=True)
-            temp_file = temp_dir / os.path.basename(self.save_path)
-            
-            # 检查是否存在未完成的下载文件
-            if temp_file.exists():
-                logger.info(f"发现未完成的下载文件: {temp_file}")
-            self.progress.emit(0, self.tr("正在连接..."))
-            cmd = [
-                'aria2c',
-                '--show-console-readout=false',
-                '--summary-interval=1',
-                '-x2',
-                '-s2',
-                '--connect-timeout=10',  # 连接超时时间10秒
-                '--timeout=10',          # 数据传输超时时间10秒
-                '--max-tries=2',         # 最大重试次数2次
-                '--retry-wait=1',        # 重试等待时间1秒
-                '--continue=true',       # 开启断点续传
-                '--auto-file-renaming=false',
-                '--allow-overwrite=true',
-                '--check-certificate=false',                f'--dir={temp_dir}',
-                f'--out={temp_file.name}',
-                self.url
-            ]
-            
-            # 根据操作系统设置不同的 subprocess 参数
-            subprocess_args = {
-                'stdout': subprocess.PIPE,
-                'stderr': subprocess.PIPE,
-                'universal_newlines': True,
-                'encoding': 'utf-8'
-            }
-            
-            # 仅在 Windows 系统上添加 CREATE_NO_WINDOW 标志
-            if platform.system() == 'Windows':
-                subprocess_args['creationflags'] = subprocess.CREATE_NO_WINDOW
-            
-            logger.info("运行下载命令: %s", " ".join(cmd))
-            
-            self.process = subprocess.Popen(
-                cmd,
-                **subprocess_args
-            )
-            
-            while True:
-                if self.process.poll() is not None:
-                    break
-                    
-                line = self.process.stdout.readline()
-                
-                if '[#' in line and ']' in line:
-                    try:
-                        # 解析类似 "[#40ca1b 2.4MiB/74MiB(3%) CN:2 DL:3.9MiB ETA:18s]" 的格式
-                        progress_part = line.split('(')[1].split(')')[0]
-                        percent = float(progress_part.strip('%'))
-                        
-                        # 提取下载速度和剩余时间
-                        speed = "0"
-                        eta = ""
-                        if "DL:" in line:
-                            speed = line.split("DL:")[1].split()[0]
-                        if "ETA:" in line:
-                            eta = line.split("ETA:")[1].split(']')[0]
-                        status_msg = f"{self.tr('速度')}: {speed}/s, {self.tr('剩余时间')}: {eta}"
-                        self.progress.emit(percent, status_msg)
-                    except Exception as e:
-                        pass
-                        
-            if self.process.returncode == 0:
-                # 下载完成后移动文件到目标位置
-                os.makedirs(os.path.dirname(self.save_path), exist_ok=True)
-                shutil.move(str(temp_file), self.save_path)
-                self.finished.emit()
-            else:
-                error = self.process.stderr.read()
-                logger.error("下载失败: %s", error)
-                self.error.emit(f"{self.tr('下载失败')}: {error}")
-                
-        except Exception as e:
-            logger.error("下载异常: %s", str(e))
-            self.error.emit(str(e))
-            
-    def stop(self):
+            progress_part = line.split("(")[1].split(")")[0]
+            percent = float(progress_part.strip("%"))
+
+            speed = "0"
+            eta = ""
+            if "DL:" in line:
+                speed = line.split("DL:")[1].split()[0]
+            if "ETA:" in line:
+                eta = line.split("ETA:")[1].split("]")[0]
+
+            status = f"速度: {speed}/s, 剩余: {eta}"
+            self.progress_callback(percent, status)
+        except Exception:
+            pass
+
+    def cancel(self):
+        super().cancel()
         if self.process:
             self.process.terminate()
             self.process.wait()
+
+
+class RequestsDownloader(BaseDownloader):
+    """Python requests 下载器（回退方案）"""
+
+    CHUNK_SIZE = 8192
+
+    def download(self) -> bool:
+        logger.info(f"使用 requests 下载: {self.url}")
+        self.progress_callback(0, "正在连接...")
+
+        try:
+            response = requests.get(self.url, stream=True, timeout=30)
+            response.raise_for_status()
+
+            total_size = int(response.headers.get("content-length", 0))
+            downloaded = 0
+
+            self.save_path.parent.mkdir(parents=True, exist_ok=True)
+            temp_file = self.save_path.with_suffix(".tmp")
+
+            with open(temp_file, "wb") as f:
+                for chunk in response.iter_content(chunk_size=self.CHUNK_SIZE):
+                    if self._cancelled:
+                        temp_file.unlink(missing_ok=True)
+                        return False
+
+                    if not chunk:
+                        continue
+                    f.write(chunk)
+                    downloaded += len(chunk)
+
+                    if total_size > 0:
+                        percent = (downloaded / total_size) * 100
+                        status = f"已下载: {self._format_size(downloaded)} / {self._format_size(total_size)}"
+                        self.progress_callback(percent, status)
+
+            # 下载完成后重命名
+            shutil.move(str(temp_file), self.save_path)
+            return True
+
+        except requests.RequestException as e:
+            logger.error(f"requests 下载失败: {e}")
+            return False
+
+    @staticmethod
+    def _format_size(bytes_size: int) -> str:
+        """格式化文件大小"""
+        size = float(bytes_size)
+        for unit in ["B", "KB", "MB", "GB"]:
+            if size < 1024:
+                return f"{size:.1f}{unit}"
+            size /= 1024
+        return f"{size:.1f}TB"
+
+
+class FileDownloadThread(QThread):
+    """文件下载线程"""
+
+    progress = pyqtSignal(float, str)
+    finished = pyqtSignal()
+    error = pyqtSignal(str)
+
+    def __init__(self, url: str, save_path: str):
+        super().__init__()
+        self.url = url
+        self.save_path = Path(save_path)
+        self.downloader: BaseDownloader | None = None
+
+    def run(self):
+        try:
+            self.progress.emit(0, self.tr("正在连接..."))
+
+            # 选择下载器：优先 aria2c，否则回退到 requests
+            if Aria2Downloader.is_available():
+                self.downloader = Aria2Downloader(
+                    self.url, self.save_path, self._on_progress
+                )
+            else:
+                logger.info("aria2c 不可用，使用 requests 下载")
+                self.downloader = RequestsDownloader(
+                    self.url, self.save_path, self._on_progress
+                )
+
+            success = self.downloader.download()
+
+            if success:
+                self.finished.emit()
+            else:
+                self.error.emit(self.tr("下载失败"))
+
+        except Exception as e:
+            logger.exception("下载异常")
+            self.error.emit(str(e))
+
+    def _on_progress(self, percent: float, status: str):
+        """进度回调"""
+        self.progress.emit(percent, status)
+
+    def stop(self):
+        """停止下载"""
+        if self.downloader:
+            self.downloader.cancel()

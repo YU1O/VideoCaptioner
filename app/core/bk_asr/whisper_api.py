@@ -3,6 +3,7 @@ from typing import Optional
 
 from openai import OpenAI
 
+from app.core.llm.base_url import normalize_base_url
 from ..utils.logger import setup_logger
 from .asr_data import ASRData, ASRDataSeg
 from .base import BaseASR
@@ -37,7 +38,7 @@ class WhisperAPI(BaseASR):
         super().__init__(audio_path, use_cache)
 
         # 优先使用传入的参数,否则使用环境变量
-        self.base_url = base_url
+        self.base_url = normalize_base_url(base_url) if base_url else base_url
         self.api_key = (api_key or "").strip()
 
         if not self.base_url or not self.api_key:
@@ -82,6 +83,9 @@ class WhisperAPI(BaseASR):
             args = {}
             if self.need_word_time_stamp and "groq" not in self.base_url:
                 args["timestamp_granularities"] = ["word", "segment"]
+            # 空字符串表示自动检测，不传 language 参数让 API 自行判断
+            if self.language:
+                args["language"] = self.language
             logger.info("开始识别音频...")
             completion = self.client.audio.transcriptions.create(
                 model=self.model,
@@ -89,7 +93,6 @@ class WhisperAPI(BaseASR):
                 response_format="verbose_json",
                 file=("audio.mp3", self.file_binary, "audio/mp3"),
                 prompt=self.prompt,
-                language=None,
                 **args,
             )
             logger.info("音频识别完成")

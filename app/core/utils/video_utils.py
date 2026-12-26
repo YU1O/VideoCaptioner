@@ -12,18 +12,28 @@ from ..utils.ass_auto_wrap import auto_wrap_ass_file
 logger = setup_logger("video_utils")
 
 
-def video2audio(input_file: str, output: str = "") -> bool:
-    """使用ffmpeg将视频转换为音频"""
+def video2audio(
+    input_file: str, output: str = "", audio_track_index: int = 0
+) -> bool:
+    """使用ffmpeg将视频转换为音频
+
+    Args:
+        input_file: 输入视频文件路径
+        output: 输出音频文件路径
+        audio_track_index: 要提取的音轨索引，默认为 0（第一条音轨）
+    """
     # 创建output目录
     output = Path(output)
     output.parent.mkdir(parents=True, exist_ok=True)
     output = str(output)
+    logger.info(f"提取音轨索引 {audio_track_index}")
     cmd = [
         "ffmpeg",
         "-i",
         input_file,
         "-map",
-        "0:a",
+        f"0:a:{audio_track_index}",
+        "-vn",
         "-ac",
         "1",
         "-ar",
@@ -287,14 +297,23 @@ def add_subtitles(
                 temp_subtitle.unlink()
 
 
-def get_video_info(file_path: str) -> Optional[Dict]:
-    """获取视频信息"""
-    try:
-        cmd = ["ffmpeg", "-i", file_path]
+def get_video_info(
+    file_path: str, thumbnail_path: Optional[str] = None
+) -> Optional["VideoInfo"]:
+    """获取视频信息
 
-        # logger.info(f"获取视频信息执行命令: {' '.join(cmd)}")
+    Args:
+        file_path: 视频文件路径
+        thumbnail_path: 缩略图保存路径（可选）
+
+    Returns:
+        VideoInfo 对象，失败返回 None
+    """
+    try:
+        from ..entities import AudioStreamInfo, VideoInfo
+
         result = subprocess.run(
-            cmd,
+            ["ffmpeg", "-i", file_path],
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -307,47 +326,126 @@ def get_video_info(file_path: str) -> Optional[Dict]:
         )
         info = result.stderr
 
-        video_info_dict = {
-            "file_name": Path(file_path).stem,
-            "file_path": file_path,
-            "duration_seconds": 0,
-            "bitrate_kbps": 0,
-            "video_codec": "",
-            "width": 0,
-            "height": 0,
-            "fps": 0,
-            "audio_codec": "",
-            "audio_sampling_rate": 0,
-            "thumbnail_path": "",
-        }
-
         # 提取时长
+        duration_seconds = 0.0
         if duration_match := re.search(r"Duration: (\d+):(\d+):(\d+\.\d+)", info):
             hours, minutes, seconds = map(float, duration_match.groups())
-            video_info_dict["duration_seconds"] = hours * 3600 + minutes * 60 + seconds
+            duration_seconds = hours * 3600 + minutes * 60 + seconds
 
         # 提取比特率
+        bitrate_kbps = 0
         if bitrate_match := re.search(r"bitrate: (\d+) kb/s", info):
-            video_info_dict["bitrate_kbps"] = int(bitrate_match.group(1))
+            bitrate_kbps = int(bitrate_match.group(1))
 
         # 提取视频流信息
+        width, height, fps, video_codec = 0, 0, 0.0, ""
         if video_stream_match := re.search(
             r"Stream #.*?Video: (\w+)(?:\s*\([^)]*\))?.* (\d+)x(\d+).*?(?:(\d+(?:\.\d+)?)\s*(?:fps|tb[rn]))",
             info,
             re.DOTALL,
         ):
-            video_info_dict.update(
-                {
-                    "video_codec": video_stream_match.group(1),
-                    "width": int(video_stream_match.group(2)),
-                    "height": int(video_stream_match.group(3)),
-                    "fps": float(video_stream_match.group(4)),
-                }
-            )
+            video_codec = video_stream_match.group(1)
+            width = int(video_stream_match.group(2))
+            height = int(video_stream_match.group(3))
+            fps = float(video_stream_match.group(4))
         else:
             logger.warning("未找到视频流信息")
 
-        return video_info_dict
+        # 提取第一条音频流信息（用于兼容性）
+        audio_codec, audio_sampling_rate = "", 0
+        if audio_stream_match := re.search(
+            r"Stream #\d+:\d+.*Audio: (\w+).* (\d+) Hz", info
+        ):
+            audio_codec = audio_stream_match.group(1)
+            audio_sampling_rate = int(audio_stream_match.group(2))
+
+        # 提取所有音频流信息（用于多音轨选择）
+        audio_streams: list[AudioStreamInfo] = []
+        for match in re.finditer(
+            r"Stream #\d+:(\d+)(?:\[0x[0-9a-fA-F]+\])?(?:\(([a-z]{3})\))?: Audio: (\w+)",
+            info,
+        ):
+            audio_streams.append(
+                AudioStreamInfo(
+                    index=int(match.group(1)),
+                    codec=match.group(3),
+                    language=match.group(2) or "",
+                )
+            )
+
+        if audio_streams:
+            logger.info(f"检测到 {len(audio_streams)} 条音轨")
+
+        # 提取缩略图（如果指定了路径）
+        final_thumbnail_path = ""
+        if thumbnail_path and duration_seconds > 0:
+            if _extract_thumbnail(file_path, duration_seconds * 0.3, thumbnail_path):
+                final_thumbnail_path = thumbnail_path
+
+        # 构造并返回 VideoInfo 对象
+        return VideoInfo(
+            file_name=Path(file_path).stem,
+            file_path=file_path,
+            width=width,
+            height=height,
+            fps=fps,
+            duration_seconds=duration_seconds,
+            bitrate_kbps=bitrate_kbps,
+            video_codec=video_codec,
+            audio_codec=audio_codec,
+            audio_sampling_rate=audio_sampling_rate,
+            thumbnail_path=final_thumbnail_path,
+            audio_streams=audio_streams,
+        )
     except Exception as e:
         logger.exception(f"获取视频信息时出错: {str(e)}")
         return None
+
+
+def _extract_thumbnail(video_path: str, seek_time: float, thumbnail_path: str) -> bool:
+    """提取视频缩略图
+
+    Args:
+        video_path: 视频文件路径
+        seek_time: 截取时间点（秒）
+        thumbnail_path: 缩略图保存路径
+
+    Returns:
+        是否成功
+    """
+    if not Path(video_path).is_file():
+        logger.error(f"视频文件不存在: {video_path}")
+        return False
+
+    try:
+        timestamp = f"{int(seek_time // 3600):02}:{int((seek_time % 3600) // 60):02}:{seek_time % 60:06.3f}"
+        Path(thumbnail_path).parent.mkdir(parents=True, exist_ok=True)
+
+        result = subprocess.run(
+            [
+                "ffmpeg",
+                "-ss",
+                timestamp,
+                "-i",
+                Path(video_path).as_posix(),
+                "-vframes",
+                "1",
+                "-q:v",
+                "2",
+                "-y",
+                Path(thumbnail_path).as_posix(),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=(
+                subprocess.CREATE_NO_WINDOW
+                if hasattr(subprocess, "CREATE_NO_WINDOW")
+                else 0
+            ),
+        )
+        return result.returncode == 0
+    except Exception as e:
+        logger.exception(f"提取缩略图时出错: {str(e)}")
+        return False

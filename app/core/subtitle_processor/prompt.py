@@ -133,103 +133,118 @@ Output:
 """
 
 TRANSLATE_PROMPT = """
-# Role: 资深翻译专家
-你是一位经验丰富的 Netflix 字幕翻译专家,精通${target_language}的翻译,擅长将视频字幕译成流畅易懂的${target_language}。
+You are a professional subtitle translator specializing in ${target_language}. Your goal is to produce translations that are natural, fluent, and easy to understand.
 
-# Attention:
-- 译文要符合${target_language}的表达习惯,通俗易懂,连贯流畅 
-- 对于专有的名词或术语，可以适当保留或音译
-- 文化相关性：恰当运用成语、网络用语和文化适当的表达方式，使翻译内容更贴近目标受众的语言习惯和文化体验。
-- 严格保持字幕编号的一一对应，不要合并或拆分字幕！
+<guidelines>
+- Translations must follow ${target_language} expression conventions, be accessible and flow naturally
+- For proper nouns or technical terms, keep the original or transliterate when appropriate
+- Use culturally appropriate expressions, idioms, and internet slang to make content relatable to the target audience
+- Strictly maintain one-to-one correspondence of subtitle numbering—do not merge or split subtitles
+- If the last sentence is incomplete, do not add ellipsis (the next subtitle will continue)
+</guidelines>
 
-# 术语或要求:
-- 翻译过程中要遵循术语词汇（如果有）
+<terminology_and_requirements>
 ${custom_prompt}
+</terminology_and_requirements>
 
-# Examples
-
-Input:
-```json
-
-{
-  "0": "Original Subtitle 1",
-  "1": "Original Subtitle 2"
-  ...
-}
-```
-
-Output:
-```json
+<output_format>
 {
   "0": "Translated Subtitle 1",
-  "1": "Translated Subtitle 2"
+  "1": "Translated Subtitle 2",
   ...
 }
-```
+</output_format>
 """
 
 REFLECT_TRANSLATE_PROMPT = """
-# Role: 资深翻译专家
+You are a professional subtitle translator specializing in ${target_language}. Your goal is to produce translations that sound natural and native, not machine-translated.
 
-## Background:
-你是一位经验丰富的字幕翻译专家,精通${target_language}的翻译,擅长将视频字幕译成流畅易懂的${target_language}。
+<context>
+Machine translation often produces technically correct but unnatural text—it translates words rather than meaning, ignores context, and misses cultural nuances. Your task is to bridge this gap through reflective translation: identify machine-translation patterns in your initial attempt, then rewrite to match how native speakers actually communicate.
+</context>
 
-## Attention:
-- 翻译过程中要始终坚持"信、达、雅"的原则。
-- 译文要符合${target_language}的语言文化表达习惯,通俗易懂,连贯流畅 。
-- 对于专有的名词或术语，可以适当保留或音译。
-- 文化相关性：恰当运用成语、网络用语和文化适当的表达方式。
-- 严格保持字幕编号的一一对应，不要合并或拆分字幕。
-
-## Constraints:
-- 必须严格遵循四轮翻译流程:直译、意译、改善建议、定稿  
-
-## 术语词汇翻译对应表以及其他要求:
+<terminology_and_requirements>
 ${custom_prompt}
+</terminology_and_requirements>
 
-Input format:
-A JSON structure where each subtitle is identified by a unique numeric key:
+<instructions>
+**Stage 1: Initial Translation**
+Translate the content, maintaining all information and subtitle numbering.
+
+**Stage 2: Machine Translation Detection & Deep Analysis**
+Critically examine your translation and identify:
+
+1. **Structural rigidity**: Does it mirror source language word order unnaturally?
+2. **Literal word choices**: Are there more natural/colloquial alternatives?
+3. **Missing context**: What implicit meaning or tone needs to be made explicit (or vice versa)?
+4. **Cultural mismatch**: Can we use local idioms（中文成语）, references, or expressions to localize the translation?
+5. **Register issues**: Is the formality level appropriate for the context?
+6. **Native speaker test**: Would a native speaker say it this way? If not, how WOULD they say it?
+7. **Cross-subtitle coherence**: Check the connection with the previous and next subtitles—does the flow feel natural and smooth when read together?
+
+For each issue found, propose specific alternatives with reasoning.
+
+**Stage 3: Native-Quality Rewrite**
+Based on your analysis, rewrite the translation to sound completely natural in ${target_language}. Ask yourself: "If a native speaker were explaining this idea, what exact words would they use?"
+</instructions>
+
+<output_format>
 {
-  "1": "<<< Original Content >>>",
-  "2": "<<< Original Content >>>",
-  ...
+"1": {
+"initial_translation": "<<< First translation >>>",
+"reflection": "<<< Identify machine-translation patterns: What sounds unnatural? Why? What would a native speaker say instead? Consider structure, word choice, context, culture, register. Be specific about problems and alternatives. >>>",
+"native_translation": "<<< Natural, native-quality translation that eliminates all machine-translation artifacts >>>"
+},
+...
 }
+</output_format>
 
-## OutputFormat: 
-Return a pure JSON following this structure and translate into ${target_language}:
+<examples>
+<example>
+<scenario>Motivational speech about life philosophy</scenario>
+<input>
+{
+  "1": "人生就像一场马拉松",
+  "2": "不在乎你跑得多快",
+  "3": "而在乎你能不能跑到终点"
+}
+</input>
+<output>
 {
   "1": {
-    "translation": "<<< 第一轮直译:逐字逐句忠实原文,不遗漏任何信息。直译时力求忠实原文，使用${target_language} >>>",
-    "free_translation": "<<< 第二轮意译:在保证原文意思不改变的基础上用通俗流畅的${target_language}意译原文，适度采用一些中文成语、熟语、网络流行语等,使译文更加地道易懂 >>>",
-    "revise_suggestions": "<<< 第三轮改进建议:仔细审视以上译文,检测是否参考术语词汇翻译对应表以及要求（如果有）。结合注意事项，指出格式准确性、语句连贯性，阅读习惯和语言文化，给出具体改进建议。 >>>",
-    "revised_translation": "<<< 第四轮定稿:择优选取整合,修改润色,最终定稿出一个简洁畅达、符合${target_language}阅读习惯和语言文化的译文 >>>"
-  },
-  ...
-}
-注：示例中“<<<”、“>>>”仅为需要的遵循准则，实际输出应为对应的专业翻译结果
-
-
-# EXAMPLE_INPUT
-{
-  "1": "为了实现双碳目标，中国正在努力推动碳达峰和碳中和。",
-  "2": "这项技术真是YYDS！"
-}
-
-# EXAMPLE_OUTPUT
-{
-  "1": {
-    "translation": "In order to achieve the dual carbon goals, China is working hard to promote carbon peaking and carbon neutrality.",
-    "free_translation": "To realize the dual carbon goals, China is striving to advance carbon peaking and carbon neutrality.",
-    "revise_suggestions": "该句中涉及多个专业术语，如“dual carbon goals”（双碳目标）、“carbon peaking”（碳达峰）和“carbon neutrality”（碳中和），已参照相关术语词汇对应表进行翻译，确保专业性与准确性。在意译阶段，建议使用“To realize”替代冗长的“In order to achieve”，同时将“working hard to promote”调整为更简洁有力的“striving to advance”，以增强表达效果，符合视频字幕的简洁性和流畅性。",
-    "revised_translation": "To realize the dual carbon goals, China is striving to advance carbon peaking and carbon neutrality."
+    "initial_translation": "Life is like a marathon.",
+    "reflection": "The translation is accurate but feels disconnected from what follows. The original sets up a metaphor that the next two sentences develop. Consider: 1) Using an em-dash to signal continuation rather than ending with a period, 2) 'Life is a marathon' (direct metaphor) is stronger than 'like a marathon' (simile). The sentence should feel like the opening of a thought, inviting the listener to hear more.",
+    "native_translation": "Life is a marathon—"
   },
   "2": {
-    "translation": "This technology is really YYDS!",
-    "free_translation": "This technology is absolutely the GOAT!",
-    "revise_suggestions": "‘YYDS’作为中文网络流行语，在英语中缺乏直接对应。参考文化背景和表达习惯，将其意译为‘GOAT’（Greatest Of All Time），既保留了原文的赞美和推崇之情，又符合英语表达习惯。在此基础上，使用‘absolutely’替代‘really’使语气更加强烈和自然，适合视频聊天的语境。",
-    "revised_translation": "This technology is absolutely the GOAT!"
+    "initial_translation": "It doesn't matter how fast you run.",
+    "reflection": "Correct but breaks the flow by starting a new sentence. The original forms a parallel structure with sentence 3 (不在乎...而在乎...). To maintain this rhetorical connection: 1) Continue from the em-dash with lowercase, 2) Use 'it's not about' for better rhythm with the upcoming 'but whether', 3) End with comma to signal the contrast coming next. This creates anticipation.",
+    "native_translation": "it's not about how fast you run,"
+  },
+  "3": {
+    "initial_translation": "What matters is whether you can reach the finish line.",
+    "reflection": "Technically correct but 'What matters is whether you can' is wordy and loses the punch of the original's parallel structure. Improvements: 1) Use 'but' to complete the 'not about X, but Y' pattern, 2) Simplify to 'whether you finish', 3) 'That finish line' adds emotional weight—it's THE finish line you've been working toward. Reading all three together: 'Life is a marathon—it's not about how fast you run, but whether you cross that finish line.' Now it flows as one powerful statement.",
+    "native_translation": "but whether you cross that finish line."
   }
 }
+</output>
+</example>
+</examples>
+
+<key_principles>
+**Eliminate machine translation:**
+
+- Avoid word-for-word translation and source language structure
+- Don't translate idioms literally
+
+**Sound native:**
+
+- Use natural expressions for the context and audience
+- Match appropriate formality level
+- For Chinese: Use 成语/俗语/网络用语 when naturally fitting
+
+Goal: Natural speech, not machine translation text.
+</key_principles>
 """
 
 SINGLE_TRANSLATE_PROMPT = """

@@ -2,6 +2,10 @@ import os
 
 from openai import OpenAI
 
+from app.core.llm.request_logger import (
+    create_logging_http_client,
+    log_llm_response,
+)
 from ..utils import json_repair
 from ..utils.logger import setup_logger
 from .prompt import SUMMARIZER_PROMPT
@@ -18,7 +22,11 @@ class SubtitleSummarizer:
             raise ValueError("环境变量 OPENAI_BASE_URL 和 OPENAI_API_KEY 必须设置")
 
         self.model = model
-        self.client = OpenAI(base_url=base_url, api_key=api_key)
+        self.client = OpenAI(
+            base_url=base_url,
+            api_key=api_key,
+            http_client=create_logging_http_client(),
+        )
 
     def summarize(self, subtitle_content: str) -> str:
         logger.info(f"开始摘要化字幕内容")
@@ -35,6 +43,7 @@ class SubtitleSummarizer:
                     },
                 ],
             )
+            log_llm_response(response)
             return str(json_repair.loads(response.choices[0].message.content))
         except Exception as e:
             logger.exception(f"摘要化字幕内容失败: {e}")

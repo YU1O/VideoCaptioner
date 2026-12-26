@@ -89,7 +89,13 @@ class TranscriptThread(QThread):
                 suffix=".wav", dir=temp_dir, delete=False
             )
             temp_file.close()
-            is_success = video2audio(str(video_path), output=temp_file.name)
+            # 获取选中的音轨索引（如果有）
+            audio_track_index = self.task.selected_audio_track_index
+            is_success = video2audio(
+                str(video_path),
+                output=temp_file.name,
+                audio_track_index=audio_track_index,
+            )
             if not is_success:
                 logger.error("音频转换失败")
                 raise RuntimeError(self.tr("音频转换失败"))

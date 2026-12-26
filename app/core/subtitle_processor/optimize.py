@@ -11,6 +11,10 @@ from openai import OpenAI
 from app.config import CACHE_PATH
 from app.core.bk_asr.asr_data import ASRData, ASRDataSeg
 from app.core.storage.cache_manager import CacheManager
+from app.core.llm.request_logger import (
+    create_logging_http_client,
+    log_llm_response,
+)
 from app.core.utils import json_repair
 from app.core.subtitle_processor.alignment import SubtitleAligner
 from app.core.subtitle_processor.prompt import OPTIMIZER_PROMPT
@@ -53,7 +57,11 @@ class SubtitleOptimizer:
         if not (base_url and api_key):
             raise ValueError("环境变量 OPENAI_BASE_URL 和 OPENAI_API_KEY 必须设置")
 
-        self.client = OpenAI(base_url=base_url, api_key=api_key)
+        self.client = OpenAI(
+            base_url=base_url,
+            api_key=api_key,
+            http_client=create_logging_http_client(),
+        )
 
     def _init_thread_pool(self):
         """初始化线程池"""
@@ -177,6 +185,7 @@ class SubtitleOptimizer:
             temperature=self.temperature,
             timeout=self.timeout,
         )
+        log_llm_response(response)
 
         # 解析结果
         result: Dict[str, str] = json_repair.loads(response.choices[0].message.content)  # type: ignore

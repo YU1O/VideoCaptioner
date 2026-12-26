@@ -27,6 +27,10 @@ from app.core.subtitle_processor.prompt import (
 )
 from app.core.storage.cache_manager import CacheManager
 from app.config import CACHE_PATH
+from app.core.llm.request_logger import (
+    create_logging_http_client,
+    log_llm_response,
+)
 from app.core.utils.logger import setup_logger
 
 
@@ -218,7 +222,11 @@ class OpenAITranslator(BaseTranslator):
         if not (base_url and api_key):
             raise ValueError("环境变量 OPENAI_BASE_URL 和 OPENAI_API_KEY 必须设置")
 
-        self.client = OpenAI(base_url=base_url, api_key=api_key)
+        self.client = OpenAI(
+            base_url=base_url,
+            api_key=api_key,
+            http_client=create_logging_http_client(),
+        )
 
     def _translate_chunk(self, subtitle_chunk: Dict[str, str]) -> Dict[str, str]:
         """翻译字幕块"""
@@ -274,7 +282,14 @@ class OpenAITranslator(BaseTranslator):
                 )
 
             if self.is_reflect:
-                result = {k: f"{v['revised_translation']}" for k, v in result.items()}
+                result = {
+                    k: str(
+                        v.get("native_translation")
+                        or v.get("revised_translation")
+                        or v.get("translation", "")
+                    )
+                    for k, v in result.items()
+                }
             else:
                 result = {k: f"{v}" for k, v in result.items()}
 
@@ -341,19 +356,28 @@ class OpenAITranslator(BaseTranslator):
             {"role": "user", "content": user_content},
         ]
 
-        return self.client.chat.completions.create(
+        response = self.client.chat.completions.create(
             model=self.model,
             messages=messages,
             temperature=self.temperature,
             timeout=self.timeout,
         )
+        log_llm_response(response)
+        return response
 
     def _parse_response(self, response: Any) -> Dict[str, str]:
         """解析API响应"""
         try:
             result = json_repair.loads(response.choices[0].message.content)
             if self.is_reflect:
-                return {k: v["revised_translation"] for k, v in result.items()}
+                return {
+                    k: str(
+                        v.get("native_translation")
+                        or v.get("revised_translation")
+                        or v.get("translation", "")
+                    )
+                    for k, v in result.items()
+                }
             return result
         except Exception as e:
             raise ValueError(f"解析翻译结果失败：{str(e)}")

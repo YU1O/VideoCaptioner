@@ -151,14 +151,16 @@ class FasterWhisperASR(BaseASR):
         cmd.extend(
             [
                 str(audio_path),
-                "-l",
-                self.language,
                 "-d",
                 self.device,
                 "--output_format",
                 self.output_format,
             ]
         )
+
+        # 有指定语言才传 -l，空字符串让 faster-whisper 自动检测
+        if self.language:
+            cmd.extend(["-l", self.language])
 
         # 输出目录
         if self.output_dir:
