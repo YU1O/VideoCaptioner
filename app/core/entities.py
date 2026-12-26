@@ -132,6 +132,35 @@ class SplitTypeEnum(Enum):
     SENTENCE = "句子分段"
 
 
+class VideoQualityEnum(Enum):
+    """视频合成质量"""
+
+    ULTRA_HIGH = "极高质量"
+    HIGH = "高质量"
+    MEDIUM = "中等质量"
+    LOW = "低质量"
+
+    def get_crf(self) -> int:
+        """获取对应的 CRF 值（越小质量越高，文件越大）"""
+        crf_map = {
+            VideoQualityEnum.ULTRA_HIGH: 18,
+            VideoQualityEnum.HIGH: 23,
+            VideoQualityEnum.MEDIUM: 28,
+            VideoQualityEnum.LOW: 32,
+        }
+        return crf_map[self]
+
+    def get_preset(self) -> str:
+        """获取对应的 FFmpeg preset 值（影响编码速度）"""
+        preset_map = {
+            VideoQualityEnum.ULTRA_HIGH: "slow",
+            VideoQualityEnum.HIGH: "medium",
+            VideoQualityEnum.MEDIUM: "medium",
+            VideoQualityEnum.LOW: "fast",
+        }
+        return preset_map[self]
+
+
 class TargetLanguageEnum(Enum):
     """翻译目标语言"""
 
@@ -559,6 +588,7 @@ class SynthesisConfig:
 
     need_video: bool = True
     soft_subtitle: bool = True
+    video_quality: VideoQualityEnum = VideoQualityEnum.MEDIUM
 
 
 @dataclass

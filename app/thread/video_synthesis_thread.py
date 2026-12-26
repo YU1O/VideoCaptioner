@@ -40,10 +40,17 @@ class VideoSynthesisThread(QThread):
             logger.info(f"开始合成视频: {video_file}")
             self.progress.emit(5, self.tr("正在合成"))
 
+            # 获取视频质量参数
+            video_quality = self.task.synthesis_config.video_quality
+            crf = video_quality.get_crf()
+            preset = video_quality.get_preset()
+
             add_subtitles(
                 video_file,
                 subtitle_file,
                 output_path,
+                crf=crf,
+                preset=preset,
                 soft_subtitle=soft_subtitle,
                 progress_callback=self.progress_callback,
             )
