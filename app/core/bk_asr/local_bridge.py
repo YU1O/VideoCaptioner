@@ -29,6 +29,9 @@ logger = setup_logger("local_asr_bridge")
 PREP_HOME_ENV = "VIDEO_CAPTIONER_PREP_HOME"
 PREP_DEFAULT_HOME = r"C:\Tools\VideoCaptioner\prep"
 PREP_SCRIPT_FILENAME = "audio_prep.py"
+_NO_WINDOW_FLAGS = (
+    getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+)
 
 
 def _tail(text: str, limit: int = 2000) -> str:
@@ -72,6 +75,7 @@ class _JsonLineWorker:
             encoding="utf-8",
             errors="replace",
             bufsize=1,
+            creationflags=_NO_WINDOW_FLAGS,
         )
         self._stderr_thread = threading.Thread(
             target=self._drain_stderr,
@@ -99,7 +103,11 @@ class _JsonLineWorker:
         proc = self._proc
         return proc is not None and not self._closed and proc.poll() is None
 
-    def request(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+    def request(
+        self,
+        payload: Dict[str, Any],
+        progress: Optional[Callable[[int, str], None]] = None,
+    ) -> Dict[str, Any]:
         with self._lock:
             proc = self._proc
             if proc is None or proc.poll() is not None or self._closed:
@@ -151,6 +159,18 @@ class _JsonLineWorker:
                     continue
                 if resp.get("ok"):
                     return resp
+                if resp.get("progress") is not None and not resp.get("error"):
+                    if progress is not None:
+                        try:
+                            progress(
+                                int(resp.get("progress", 0)),
+                                str(resp.get("message") or ""),
+                            )
+                        except Exception as exc:
+                            logger.debug(
+                                "%s 进度回调异常：%s", self.name, exc
+                            )
+                    continue
                 error = str(resp.get("error") or "未知错误")
                 detail = _tail(self._stderr_text())
                 raise RuntimeError(
@@ -324,6 +344,11 @@ def _read_result_file(engine_name: str, output_path: Path, stderr: str = "") -> 
         raise RuntimeError(f"{engine_name} 返回的结果无法解析：{exc}") from exc
 
 
+def _progress_message(percent: int, message: str = "") -> str:
+    """与 FasterWhisper 一致：按钮只显示纯百分比，阶段说明只写日志。"""
+    return f"{percent} %"
+
+
 def _run_engine_single_shot(
     *,
     engine_name: str,
@@ -359,6 +384,7 @@ def _run_engine_single_shot(
             encoding="utf-8",
             errors="replace",
             timeout=None,
+            creationflags=_NO_WINDOW_FLAGS,
         )
     except Exception as exc:
         raise RuntimeError(f"{engine_name} 启动失败：{exc}") from exc
@@ -386,6 +412,10 @@ def run_engine_bridge(
     extra_args: Optional[List[str]] = None,
     worker_fixed_args: Optional[List[str]] = None,
     worker_request: Optional[Dict[str, Any]] = None,
+    progress_range: Tuple[int, int] = (5, 95),
+    emit_complete: bool = True,
+    start_message: Optional[str] = None,
+    done_message: Optional[str] = None,
 ) -> Dict[str, Any]:
     """使用目标项目自己的 .venv 运行桥接脚本，并读取其 JSON 输出。
 
@@ -406,8 +436,32 @@ def run_engine_bridge(
     if not isinstance(audio_path, (str, os.PathLike)):
         raise RuntimeError(f"{engine_name} 需要音频文件路径。")
 
+    start_pct = max(0, min(100, int(progress_range[0])))
+    end_pct = max(start_pct, min(100, int(progress_range[1])))
     if callback:
-        callback(5, f"正在加载 {engine_name} 并转录...")
+        if start_message is None:
+            start_text = f"{engine_name}识别"
+        else:
+            start_text = start_message
+        if start_text:
+            callback(start_pct, start_text)
+
+    last_progress = [start_pct]
+
+    def _on_progress(percent: int, message: str = "") -> None:
+        if not callback:
+            return
+        try:
+            ratio = max(0.0, min(1.0, float(percent) / 100.0))
+        except Exception:
+            ratio = 0.0
+        mapped = int(round(start_pct + (end_pct - start_pct) * ratio))
+        mapped = max(mapped, last_progress[0])
+        last_progress[0] = mapped
+        logger.debug(
+            "%s 进度 %s%%：%s", engine_name, mapped, message or ""
+        )
+        callback(mapped, _progress_message(mapped, message))
 
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
@@ -444,7 +498,10 @@ def run_engine_bridge(
                         cwd=str(home),
                         env=env,
                     )
-                    worker.request(request_payload)
+                    worker.request(
+                        request_payload,
+                        progress=_on_progress if callback else None,
+                    )
                     data = _read_result_file(engine_name, output_path)
             except _WorkerCrashError as exc:
                 logger.warning(
@@ -480,7 +537,15 @@ def run_engine_bridge(
             )
 
     if callback:
-        callback(100, f"{engine_name} 转录完成")
+        final_message = done_message or "识别完成"
+        if emit_complete:
+            callback(100, final_message)
+        elif end_pct > last_progress[0]:
+            last_progress[0] = end_pct
+            logger.debug(
+                "%s 完成阶段 %s%%：%s", engine_name, end_pct, final_message
+            )
+            callback(end_pct, _progress_message(end_pct, final_message))
     return data
 
 
@@ -551,6 +616,7 @@ def _run_prep_single_shot(
             encoding="utf-8",
             errors="replace",
             timeout=None,
+            creationflags=_NO_WINDOW_FLAGS,
         )
     except Exception as exc:
         raise RuntimeError(f"音频预处理启动失败：{exc}") from exc

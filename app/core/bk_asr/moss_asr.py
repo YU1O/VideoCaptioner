@@ -182,7 +182,8 @@ class MossASR(BaseASR):
                         message = "正在预处理音频（MDX 人声分离）..."
                     else:
                         message = "正在预处理音频（VAD 过滤）..."
-                    callback(2, message)
+                    logger.debug("音频预处理：%s", message)
+                    callback(2, f"{self.ENGINE_NAME}识别")
                 mapping = run_audio_preprocess(
                     audio_path=self.audio_path,
                     output_dir=tmp_dir,
@@ -194,8 +195,8 @@ class MossASR(BaseASR):
                 )
                 target_audio = mapping["processed_audio"]
 
-            if callback:
-                callback(5, "正在加载 MOSS-Transcribe 并转录...")
+            has_aligner = self._effective_word_timestamps()
+            moss_progress_end = 60 if has_aligner else 95
             data = run_engine_bridge(
                 engine_name=self.ENGINE_NAME,
                 home_env=self.HOME_ENV,
@@ -203,17 +204,19 @@ class MossASR(BaseASR):
                 bridge_filename=self.BRIDGE_FILENAME,
                 audio_path=target_audio,
                 language=self.language,
-                callback=None,
+                callback=callback,
+                progress_range=(5, moss_progress_end),
+                emit_complete=False,
                 extra_args=transcribe_args,
                 worker_fixed_args=worker_fixed_args,
                 worker_request={"prompt": self.prompt},
             )
 
-            if not self._effective_word_timestamps():
+            if not has_aligner:
                 if mapping:
                     data = remap_bridge_segments(data, mapping)
                 if callback:
-                    callback(100, "MOSS-Transcribe 转录完成")
+                    callback(100, "识别完成")
                 return data
 
             if not self.aligner_dir or not Path(self.aligner_dir).expanduser().is_dir():
@@ -228,15 +231,13 @@ class MossASR(BaseASR):
                 if mapping:
                     data = remap_bridge_segments(data, mapping)
                 if callback:
-                    callback(100, "MOSS-Transcribe 转录完成")
+                    callback(100, "识别完成")
                 return data
 
             segments_path = Path(tmp_dir) / "segments.json"
             segments_path.write_text(
                 json.dumps(segments, ensure_ascii=False), encoding="utf-8"
             )
-            if callback:
-                callback(60, "MOSS 转录完成，正在对齐单字时间戳...")
             aligned = run_engine_bridge(
                 engine_name="Qwen3 Forced Aligner",
                 home_env=self.ALIGNER_HOME_ENV,
@@ -244,7 +245,11 @@ class MossASR(BaseASR):
                 bridge_filename=self.ALIGNER_BRIDGE_FILENAME,
                 audio_path=target_audio,
                 language="",
-                callback=None,
+                callback=callback,
+                progress_range=(60, 95),
+                emit_complete=False,
+                start_message="",
+                done_message="单字时间戳对齐完成",
                 extra_args=[
                     "--segments-json",
                     str(segments_path),
@@ -275,7 +280,7 @@ class MossASR(BaseASR):
             if mapping:
                 data = remap_bridge_segments(data, mapping)
             if callback:
-                callback(100, "MOSS 单字时间戳对齐完成")
+                callback(100, "识别完成")
             return data
 
     def _make_segments(self, resp_data: Dict[str, Any]) -> List[ASRDataSeg]:

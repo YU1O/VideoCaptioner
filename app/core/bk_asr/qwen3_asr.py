@@ -113,7 +113,8 @@ class Qwen3ASR(BaseASR):
                         message = "正在预处理音频（MDX 人声分离）..."
                     else:
                         message = "正在预处理音频（VAD 过滤）..."
-                    callback(2, message)
+                    logger.debug("音频预处理：%s", message)
+                    callback(2, f"{self.ENGINE_NAME}识别")
                 mapping = run_audio_preprocess(
                     audio_path=self.audio_path,
                     output_dir=tmp_dir,
