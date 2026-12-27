@@ -100,6 +100,8 @@ class TranscribeModelEnum(Enum):
     FASTER_WHISPER = "FasterWhisper ✨"
     WHISPER_CPP = "WhisperCpp"
     WHISPER_API = "Whisper [API]"
+    QWEN3_ASR = "Qwen3-ASR"
+    MOSS_ASR = "MOSS-Transcribe"
 
 
 class TranslatorServiceEnum(Enum):
@@ -129,6 +131,17 @@ class VadMethodEnum(Enum):
     PYANNOTE_ONNX_V3 = "pyannote_onnx_v3"  # pyannote_v3 的轻量版。与 Silero v4 的准确性相似，可能稍好，支持 CUDA
     WEBRTC = "webrtc"  # 准确性低，过时的 VAD。仅接受 'vad_min_speech_duration_ms' 和 'vad_speech_pad_ms'
     AUDITOK = "auditok"  # 实际上这不是 VAD，而是 AAD - 音频活动检测
+
+
+# 本地 Qwen3-ASR / MOSS-Transcribe 预处理当前支持的 VAD 方法
+LOCAL_VAD_METHODS = [
+    VadMethodEnum.SILERO_V3,
+    VadMethodEnum.SILERO_V4,
+    VadMethodEnum.SILERO_V5,
+    VadMethodEnum.SILERO_V4_FW,
+    VadMethodEnum.PYANNOTE_V3,
+    VadMethodEnum.PYANNOTE_ONNX_V3,
+]
 
 
 class SplitTypeEnum(Enum):
@@ -625,6 +638,27 @@ class TranscribeConfig:
     faster_whisper_ff_mdx_kim2: bool = False
     faster_whisper_one_word: bool = True
     faster_whisper_prompt: Optional[str] = None
+    # Qwen3-ASR 配置
+    qwen3_asr_dir: str = ""
+    qwen3_aligner_dir: str = ""
+    qwen3_device: str = "cuda"
+    qwen3_prompt: str = ""
+    qwen3_one_word: bool = False
+    qwen3_vad_filter: bool = True
+    qwen3_vad_threshold: float = 0.4
+    qwen3_vad_method: str = "silero_v4"
+    qwen3_ff_mdx_kim2: bool = False
+    # MOSS-Transcribe 配置
+    moss_model_dir: str = ""
+    moss_device: str = "cuda"
+    moss_prompt: str = ""
+    moss_aligner_dir: str = ""
+    moss_one_word: bool = False
+    moss_keep_speaker: bool = False
+    moss_vad_filter: bool = True
+    moss_vad_threshold: float = 0.4
+    moss_vad_method: str = "silero_v4"
+    moss_ff_mdx_kim2: bool = False
 
 
 @dataclass

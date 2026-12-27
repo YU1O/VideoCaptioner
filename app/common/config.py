@@ -204,6 +204,69 @@ class Config(QConfig):
     # 提示词
     faster_whisper_prompt = ConfigItem("FasterWhisper", "Prompt", "")
 
+    # ------------------- Qwen3-ASR 配置 -------------------
+    qwen3_asr_dir = ConfigItem(
+        "Qwen3ASR",
+        "AsrDir",
+        r"C:\AI\qwen3-asr\models\Qwen3-ASR-1.7B",
+    )
+    qwen3_aligner_dir = ConfigItem(
+        "Qwen3ASR",
+        "AlignerDir",
+        r"C:\AI\qwen3-asr\models\Qwen3-ForcedAligner-0.6B",
+    )
+    qwen3_device = OptionsConfigItem(
+        "Qwen3ASR", "Device", "cuda", OptionsValidator(["auto", "cuda", "cpu"])
+    )
+    qwen3_prompt = ConfigItem("Qwen3ASR", "Prompt", "")
+    qwen3_one_word = ConfigItem("Qwen3ASR", "OneWord", False, BoolValidator())
+    qwen3_vad_filter = ConfigItem(
+        "Qwen3ASR", "VadFilter", True, BoolValidator()
+    )
+    qwen3_vad_threshold = RangeConfigItem(
+        "Qwen3ASR", "VadThreshold", 0.4, RangeValidator(0, 1)
+    )
+    qwen3_vad_method = OptionsConfigItem(
+        "Qwen3ASR",
+        "VadMethod",
+        VadMethodEnum.SILERO_V4,
+        OptionsValidator(VadMethodEnum),
+        EnumSerializer(VadMethodEnum),
+    )
+    qwen3_ff_mdx_kim2 = ConfigItem(
+        "Qwen3ASR", "FfMdxKim2", False, BoolValidator()
+    )
+
+    # ------------------- MOSS-Transcribe 配置 -------------------
+    moss_model_dir = ConfigItem(
+        "MOSS",
+        "ModelDir",
+        r"C:\AI\moss-transcribe-diarize\models\MOSS-Transcribe-Diarize",
+    )
+    moss_device = OptionsConfigItem(
+        "MOSS", "Device", "cuda", OptionsValidator(["auto", "cuda", "cpu"])
+    )
+    moss_prompt = ConfigItem("MOSS", "Prompt", "")
+    moss_aligner_dir = ConfigItem(
+        "MOSS",
+        "AlignerDir",
+        r"C:\AI\qwen3-asr\models\Qwen3-ForcedAligner-0.6B",
+    )
+    moss_one_word = ConfigItem("MOSS", "OneWord", False, BoolValidator())
+    moss_keep_speaker = ConfigItem("MOSS", "KeepSpeaker", False, BoolValidator())
+    moss_vad_filter = ConfigItem("MOSS", "VadFilter", True, BoolValidator())
+    moss_vad_threshold = RangeConfigItem(
+        "MOSS", "VadThreshold", 0.4, RangeValidator(0, 1)
+    )
+    moss_vad_method = OptionsConfigItem(
+        "MOSS",
+        "VadMethod",
+        VadMethodEnum.SILERO_V4,
+        OptionsValidator(VadMethodEnum),
+        EnumSerializer(VadMethodEnum),
+    )
+    moss_ff_mdx_kim2 = ConfigItem("MOSS", "FfMdxKim2", False, BoolValidator())
+
     # ------------------- Whisper API 配置 -------------------
     whisper_api_base = ConfigItem("WhisperAPI", "WhisperApiBase", "")
     whisper_api_key = ConfigItem("WhisperAPI", "WhisperApiKey", "")

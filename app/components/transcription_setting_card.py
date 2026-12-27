@@ -29,6 +29,7 @@ from ..core.entities import (
 from .EditComboBoxSettingCard import EditComboBoxSettingCard
 from .FasterWhisperSettingWidget import FasterWhisperSettingWidget
 from .LineEditSettingCard import LineEditSettingCard
+from .LocalASRInfoWidget import LocalASRInfoWidget
 from .WhisperAPISettingWidget import WhisperAPISettingWidget
 from .WhisperCppSettingWidget import WhisperCppSettingWidget
 
@@ -50,11 +51,21 @@ class TranscriptionSettingCard(QWidget):
         self.whisper_cpp_widget = WhisperCppSettingWidget(self)
         self.whisper_api_widget = WhisperAPISettingWidget(self)
         self.faster_whisper_widget = FasterWhisperSettingWidget(self)
+        self.qwen3_widget = LocalASRInfoWidget(
+            self,
+            model=TranscribeModelEnum.QWEN3_ASR,
+        )
+        self.moss_widget = LocalASRInfoWidget(
+            self,
+            model=TranscribeModelEnum.MOSS_ASR,
+        )
 
         self.stacked_widget.addWidget(self.empty_widget)  # 添加空白页面
         self.stacked_widget.addWidget(self.whisper_cpp_widget)
         self.stacked_widget.addWidget(self.whisper_api_widget)
         self.stacked_widget.addWidget(self.faster_whisper_widget)
+        self.stacked_widget.addWidget(self.qwen3_widget)
+        self.stacked_widget.addWidget(self.moss_widget)
 
         self.main_layout.addWidget(self.stacked_widget)
 
@@ -66,5 +77,9 @@ class TranscriptionSettingCard(QWidget):
             self.stacked_widget.setCurrentWidget(self.whisper_api_widget)
         elif value == TranscribeModelEnum.FASTER_WHISPER.value:
             self.stacked_widget.setCurrentWidget(self.faster_whisper_widget)
+        elif value == TranscribeModelEnum.QWEN3_ASR.value:
+            self.stacked_widget.setCurrentWidget(self.qwen3_widget)
+        elif value == TranscribeModelEnum.MOSS_ASR.value:
+            self.stacked_widget.setCurrentWidget(self.moss_widget)
         else:
             self.stacked_widget.setCurrentWidget(self.empty_widget)

@@ -6,10 +6,9 @@ import subprocess
 import tempfile
 from functools import lru_cache
 from pathlib import Path
-from typing import List, Optional, Union
 
 from ..utils.logger import setup_logger
-from .asr_data import ASRDataSeg, ASRData
+from .asr_data import ASRData, ASRDataSeg
 from .base import BaseASR
 
 logger = setup_logger("faster_whisper")
@@ -122,17 +121,15 @@ class FasterWhisperASR(BaseASR):
                 self.faster_whisper_program = "faster-whisper-xxl"
             else:
                 if not shutil.which("faster-whisper"):
-                    raise EnvironmentError("faster-whisper程序未找到，请确保已经下载。")
+                    raise OSError("faster-whisper程序未找到，请确保已经下载。")
                 self.faster_whisper_program = "faster-whisper"
                 self.vad_method = None
         elif self.device == "cuda":
             if not shutil.which("faster-whisper-xxl"):
-                raise EnvironmentError(
-                    "faster-whisper-xxl 程序未找到，请确保已经下载。"
-                )
+                raise OSError("faster-whisper-xxl 程序未找到，请确保已经下载。")
             self.faster_whisper_program = "faster-whisper-xxl"
 
-    def _build_command(self, audio_path: str) -> List[str]:
+    def _build_command(self, audio_path: str) -> list[str]:
         """构建命令行参数"""
 
         cmd = [

@@ -31,6 +31,8 @@ class BatchTask:
         self.progress = 0
         self.error_message = ""
         self.current_thread: Optional[QThread] = None
+        # 入队时冻结转录配置，批处理中途修改设置不影响已排队任务
+        self.transcribe_task: Optional[TranscribeTask] = None
 
 
 class BatchProcessThread(QThread):
@@ -48,7 +50,24 @@ class BatchProcessThread(QThread):
         self.factory = TaskFactory()
         self.threads = []  # 保存所有创建的线程
 
+    def _snapshot_transcribe_task(self, task: BatchTask) -> None:
+        if task.transcribe_task is not None:
+            return
+        if task.task_type == BatchTaskType.TRANSCRIBE:
+            need_next_task = False
+        elif task.task_type in (
+            BatchTaskType.TRANS_SUB,
+            BatchTaskType.FULL_PROCESS,
+        ):
+            need_next_task = True
+        else:
+            return
+        task.transcribe_task = self.factory.create_transcribe_task(
+            task.file_path, need_next_task=need_next_task
+        )
+
     def add_task(self, task: BatchTask):
+        self._snapshot_transcribe_task(task)
         self.task_queue.put(task)
         self.current_tasks[task.file_path] = task
         if not self.isRunning():
@@ -116,7 +135,9 @@ class BatchProcessThread(QThread):
 
     def _handle_transcribe_task(self, batch_task: BatchTask):
         # self.max_concurrent_tasks = 3
-        task = self.factory.create_transcribe_task(batch_task.file_path)
+        task = batch_task.transcribe_task or self.factory.create_transcribe_task(
+            batch_task.file_path
+        )
         thread = TranscriptThread(task)
         batch_task.current_thread = thread
 
@@ -159,7 +180,7 @@ class BatchProcessThread(QThread):
 
     def _handle_trans_sub_task(self, batch_task: BatchTask):
         task = self.factory.create_transcript_and_subtitle_task(batch_task.file_path)
-        trans_task = self.factory.create_transcribe_task(
+        trans_task = batch_task.transcribe_task or self.factory.create_transcribe_task(
             batch_task.file_path, need_next_task=True
         )
         thread = TranscriptThread(trans_task)
@@ -232,8 +253,8 @@ class BatchProcessThread(QThread):
 
     def _handle_full_process_task(self, batch_task: BatchTask):
         task = self.factory.create_full_process_task(batch_task.file_path)
-        # 首先创建转录任务
-        trans_task = self.factory.create_transcribe_task(
+        # 首先创建转录任务（使用入队时冻结的配置）
+        trans_task = batch_task.transcribe_task or self.factory.create_transcribe_task(
             batch_task.file_path, need_next_task=True
         )
         thread = TranscriptThread(trans_task)

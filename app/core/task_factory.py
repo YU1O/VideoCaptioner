@@ -86,6 +86,27 @@ class TaskFactory:
             faster_whisper_ff_mdx_kim2=cfg.faster_whisper_ff_mdx_kim2.value,
             faster_whisper_one_word=cfg.faster_whisper_one_word.value,
             faster_whisper_prompt=cfg.faster_whisper_prompt.value,
+            # Qwen3-ASR 配置
+            qwen3_asr_dir=cfg.qwen3_asr_dir.value,
+            qwen3_aligner_dir=cfg.qwen3_aligner_dir.value,
+            qwen3_device=cfg.qwen3_device.value,
+            qwen3_prompt=cfg.qwen3_prompt.value,
+            qwen3_one_word=cfg.qwen3_one_word.value,
+            qwen3_vad_filter=cfg.qwen3_vad_filter.value,
+            qwen3_vad_threshold=cfg.qwen3_vad_threshold.value,
+            qwen3_vad_method=cfg.qwen3_vad_method.value.value,
+            qwen3_ff_mdx_kim2=cfg.qwen3_ff_mdx_kim2.value,
+            # MOSS-Transcribe 配置
+            moss_model_dir=cfg.moss_model_dir.value,
+            moss_device=cfg.moss_device.value,
+            moss_prompt=cfg.moss_prompt.value,
+            moss_aligner_dir=cfg.moss_aligner_dir.value,
+            moss_one_word=cfg.moss_one_word.value,
+            moss_keep_speaker=cfg.moss_keep_speaker.value,
+            moss_vad_filter=cfg.moss_vad_filter.value,
+            moss_vad_threshold=cfg.moss_vad_threshold.value,
+            moss_vad_method=cfg.moss_vad_method.value.value,
+            moss_ff_mdx_kim2=cfg.moss_ff_mdx_kim2.value,
         )
 
         task = TranscribeTask(

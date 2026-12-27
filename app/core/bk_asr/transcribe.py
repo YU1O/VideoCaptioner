@@ -4,6 +4,8 @@ from app.core.bk_asr.bcut import BcutASR
 from app.core.bk_asr.faster_whisper import FasterWhisperASR
 from app.core.bk_asr.jianying import JianYingASR
 from app.core.bk_asr.kuaishou import KuaiShouASR
+from app.core.bk_asr.moss_asr import MossASR
+from app.core.bk_asr.qwen3_asr import Qwen3ASR
 from app.core.bk_asr.whisper_api import WhisperAPI
 from app.core.bk_asr.whisper_cpp import WhisperCppASR
 from app.core.bk_asr.asr_data import ASRData
@@ -33,6 +35,8 @@ def transcribe(audio_path: str, config: TranscribeConfig, callback=None) -> ASRD
         TranscribeModelEnum.WHISPER_CPP: WhisperCppASR,
         TranscribeModelEnum.WHISPER_API: WhisperAPI,
         TranscribeModelEnum.FASTER_WHISPER: FasterWhisperASR,
+        TranscribeModelEnum.QWEN3_ASR: Qwen3ASR,
+        TranscribeModelEnum.MOSS_ASR: MossASR,
     }
 
     asr_class = ASR_MODELS.get(config.transcribe_model)
@@ -77,6 +81,37 @@ def transcribe(audio_path: str, config: TranscribeConfig, callback=None) -> ASRD
                 "ff_mdx_kim2": config.faster_whisper_ff_mdx_kim2,
                 "one_word": config.faster_whisper_one_word,
                 "prompt": config.faster_whisper_prompt,
+            }
+        )
+    elif config.transcribe_model == TranscribeModelEnum.QWEN3_ASR:
+        asr_args.update(
+            {
+                "language": config.transcribe_language,
+                "asr_dir": config.qwen3_asr_dir,
+                "aligner_dir": config.qwen3_aligner_dir,
+                "device": config.qwen3_device,
+                "prompt": config.qwen3_prompt,
+                "word_timestamps": config.qwen3_one_word,
+                "vad_filter": config.qwen3_vad_filter,
+                "vad_threshold": config.qwen3_vad_threshold,
+                "vad_method": config.qwen3_vad_method,
+                "ff_mdx_kim2": config.qwen3_ff_mdx_kim2,
+            }
+        )
+    elif config.transcribe_model == TranscribeModelEnum.MOSS_ASR:
+        asr_args.update(
+            {
+                "language": config.transcribe_language,
+                "model_dir": config.moss_model_dir,
+                "device": config.moss_device,
+                "prompt": config.moss_prompt,
+                "aligner_dir": config.moss_aligner_dir,
+                "word_timestamps": config.moss_one_word,
+                "keep_speaker": config.moss_keep_speaker,
+                "vad_filter": config.moss_vad_filter,
+                "vad_threshold": config.moss_vad_threshold,
+                "vad_method": config.moss_vad_method,
+                "ff_mdx_kim2": config.moss_ff_mdx_kim2,
             }
         )
 
