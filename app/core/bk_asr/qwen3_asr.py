@@ -27,7 +27,7 @@ logger = setup_logger("qwen3_asr")
 class Qwen3ASR(BaseASR):
     ENGINE_NAME = "Qwen3-ASR"
     HOME_ENV = "QWEN3_ASR_HOME"
-    DEFAULT_HOME = r"C:\AI\qwen3-asr"
+    DEFAULT_HOME = r"C:\AI\Qwen3-ASR"
     BRIDGE_FILENAME = "video_captioner_bridge.py"
 
     def __init__(

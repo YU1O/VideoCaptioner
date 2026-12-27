@@ -555,9 +555,9 @@ def _resolve_prep_python() -> Path:
     explicit = os.environ.get("VIDEO_CAPTIONER_PREP_PYTHON", "").strip()
     if explicit:
         candidates.append(Path(explicit).expanduser())
-    qwen_home = Path(os.environ.get("QWEN3_ASR_HOME", r"C:\AI\qwen3-asr")).expanduser()
+    qwen_home = Path(os.environ.get("QWEN3_ASR_HOME", r"C:\AI\Qwen3-ASR")).expanduser()
     moss_home = Path(
-        os.environ.get("MOSS_ASR_HOME", r"C:\AI\moss-transcribe-diarize")
+        os.environ.get("MOSS_ASR_HOME", r"C:\AI\MOSS-Transcribe-Diarize")
     ).expanduser()
     candidates.append(qwen_home / ".venv" / "Scripts" / "python.exe")
     candidates.append(moss_home / ".venv" / "Scripts" / "python.exe")

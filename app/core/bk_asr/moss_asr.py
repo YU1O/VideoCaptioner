@@ -94,11 +94,11 @@ def _prefix_speakers_on_aligned_segments(
 class MossASR(BaseASR):
     ENGINE_NAME = "MOSS-Transcribe"
     HOME_ENV = "MOSS_ASR_HOME"
-    DEFAULT_HOME = r"C:\AI\moss-transcribe-diarize"
+    DEFAULT_HOME = r"C:\AI\MOSS-Transcribe-Diarize"
     BRIDGE_FILENAME = "video_captioner_bridge.py"
 
     ALIGNER_HOME_ENV = "QWEN3_ASR_HOME"
-    ALIGNER_DEFAULT_HOME = r"C:\AI\qwen3-asr"
+    ALIGNER_DEFAULT_HOME = r"C:\AI\Qwen3-ASR"
     ALIGNER_BRIDGE_FILENAME = "video_captioner_aligner_bridge.py"
 
     def __init__(
