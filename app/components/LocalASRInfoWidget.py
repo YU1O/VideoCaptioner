@@ -43,7 +43,7 @@ def _models_root(env_name: str, default_home: str) -> Path:
     return home / "models"
 
 
-QWEN_MODELS_ROOT = _models_root("QWEN3_ASR_HOME", r"C:\AI\Qwen3-ASR")
+QWEN_MODELS_ROOT = _models_root("QWEN3_ASR_HOME", r"C:\AI\Qwen3-Audio\ASR")
 MOSS_MODELS_ROOT = _models_root("MOSS_ASR_HOME", r"C:\AI\MOSS-Transcribe-Diarize")
 
 

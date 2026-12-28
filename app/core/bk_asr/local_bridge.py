@@ -400,6 +400,17 @@ def _run_engine_single_shot(
     )
 
 
+def _resolve_engine_python(home: Path) -> Path:
+    """优先使用项目自己的 .venv；兼容子目录项目共享上一级 .venv 的结构。"""
+    own = home / ".venv" / "Scripts" / "python.exe"
+    if own.exists():
+        return own
+    shared = home.parent / ".venv" / "Scripts" / "python.exe"
+    if shared.exists():
+        return shared
+    return own
+
+
 def run_engine_bridge(
     *,
     engine_name: str,
@@ -423,7 +434,7 @@ def run_engine_bridge(
     到单次 CLI 启动。
     """
     home = Path(os.environ.get(home_env, default_home)).expanduser()
-    python_exe = home / ".venv" / "Scripts" / "python.exe"
+    python_exe = _resolve_engine_python(home)
     bridge_script = home / bridge_filename
 
     if not python_exe.exists():
@@ -555,11 +566,14 @@ def _resolve_prep_python() -> Path:
     explicit = os.environ.get("VIDEO_CAPTIONER_PREP_PYTHON", "").strip()
     if explicit:
         candidates.append(Path(explicit).expanduser())
-    qwen_home = Path(os.environ.get("QWEN3_ASR_HOME", r"C:\AI\Qwen3-ASR")).expanduser()
+    qwen_home = Path(
+        os.environ.get("QWEN3_ASR_HOME", r"C:\AI\Qwen3-Audio\ASR")
+    ).expanduser()
     moss_home = Path(
         os.environ.get("MOSS_ASR_HOME", r"C:\AI\MOSS-Transcribe-Diarize")
     ).expanduser()
     candidates.append(qwen_home / ".venv" / "Scripts" / "python.exe")
+    candidates.append(qwen_home.parent / ".venv" / "Scripts" / "python.exe")
     candidates.append(moss_home / ".venv" / "Scripts" / "python.exe")
     for candidate in candidates:
         if candidate.is_file():

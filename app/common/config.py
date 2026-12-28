@@ -208,12 +208,12 @@ class Config(QConfig):
     qwen3_asr_dir = ConfigItem(
         "Qwen3ASR",
         "AsrDir",
-        r"C:\AI\Qwen3-ASR\models\Qwen3-ASR-1.7B",
+        r"C:\AI\Qwen3-Audio\ASR\models\Qwen3-ASR-1.7B",
     )
     qwen3_aligner_dir = ConfigItem(
         "Qwen3ASR",
         "AlignerDir",
-        r"C:\AI\Qwen3-ASR\models\Qwen3-ForcedAligner-0.6B",
+        r"C:\AI\Qwen3-Audio\ASR\models\Qwen3-ForcedAligner-0.6B",
     )
     qwen3_device = OptionsConfigItem(
         "Qwen3ASR", "Device", "cuda", OptionsValidator(["auto", "cuda", "cpu"])
@@ -250,7 +250,7 @@ class Config(QConfig):
     moss_aligner_dir = ConfigItem(
         "MOSS",
         "AlignerDir",
-        r"C:\AI\Qwen3-ASR\models\Qwen3-ForcedAligner-0.6B",
+        r"C:\AI\Qwen3-Audio\ASR\models\Qwen3-ForcedAligner-0.6B",
     )
     moss_one_word = ConfigItem("MOSS", "OneWord", False, BoolValidator())
     moss_keep_speaker = ConfigItem("MOSS", "KeepSpeaker", False, BoolValidator())

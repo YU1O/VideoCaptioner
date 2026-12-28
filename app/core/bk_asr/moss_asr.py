@@ -3,7 +3,7 @@
 
 通过子进程调用 C:\\AI\\moss-transcribe-diarize\\.venv 中的模型；
 默认只取句子正文和句子级时间戳，说话人编号保留在桥接 JSON 里但不写入字幕正文。
-开启单字时间戳时，再用 C:\\AI\\qwen3-asr\\.venv 中的 Qwen3-ForcedAligner 做二次对齐。
+开启单字时间戳时，再用 C:\\AI\\Qwen3-Audio\\.venv 中的 Qwen3-ForcedAligner 做二次对齐。
 """
 
 from __future__ import annotations
@@ -98,7 +98,7 @@ class MossASR(BaseASR):
     BRIDGE_FILENAME = "video_captioner_bridge.py"
 
     ALIGNER_HOME_ENV = "QWEN3_ASR_HOME"
-    ALIGNER_DEFAULT_HOME = r"C:\AI\Qwen3-ASR"
+    ALIGNER_DEFAULT_HOME = r"C:\AI\Qwen3-Audio\ASR"
     ALIGNER_BRIDGE_FILENAME = "video_captioner_aligner_bridge.py"
 
     def __init__(
