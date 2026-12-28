@@ -1,8 +1,8 @@
 # coding=utf-8
 """VideoCaptioner 的本地 Qwen3-ASR 后端。
 
-通过子进程调用 C:\\AI\\Qwen3-Audio\\.venv 中的 Qwen3-ASR-1.7B +
-Qwen3-ForcedAligner-0.6B，不污染 VideoCaptioner 自带的主 Python runtime。
+通过子进程调用独立 Qwen3-ASR 项目环境（可通过 QWEN3_ASR_HOME 指定）中的
+Qwen3-ASR-1.7B + Qwen3-ForcedAligner-0.6B，不污染 VideoCaptioner 自带的主 Python runtime。
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import hashlib
 import tempfile
 from typing import Any, Dict, List
 
+from ...common.local_paths import resolve_qwen3_asr_home
 from ..utils.logger import setup_logger
 from .asr_data import ASRDataSeg
 from .base import BaseASR
@@ -27,7 +28,6 @@ logger = setup_logger("qwen3_asr")
 class Qwen3ASR(BaseASR):
     ENGINE_NAME = "Qwen3-ASR"
     HOME_ENV = "QWEN3_ASR_HOME"
-    DEFAULT_HOME = r"C:\AI\Qwen3-Audio\ASR"
     BRIDGE_FILENAME = "video_captioner_bridge.py"
 
     def __init__(
@@ -129,7 +129,7 @@ class Qwen3ASR(BaseASR):
             data = run_engine_bridge(
                 engine_name=self.ENGINE_NAME,
                 home_env=self.HOME_ENV,
-                default_home=self.DEFAULT_HOME,
+                default_home=str(resolve_qwen3_asr_home(self.asr_dir)),
                 bridge_filename=self.BRIDGE_FILENAME,
                 audio_path=target_audio,
                 language=self.language,

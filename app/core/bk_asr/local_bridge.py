@@ -21,13 +21,16 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Deque, Dict, List, Optional, Tuple
 
+from ...common.local_paths import (
+    get_prep_home,
+    resolve_moss_asr_home,
+    resolve_qwen3_asr_home,
+)
 from ..utils.logger import setup_logger
 from .asr_data import ASRDataSeg
 
 logger = setup_logger("local_asr_bridge")
 
-PREP_HOME_ENV = "VIDEO_CAPTIONER_PREP_HOME"
-PREP_DEFAULT_HOME = r"C:\Tools\VideoCaptioner\prep"
 PREP_SCRIPT_FILENAME = "audio_prep.py"
 _NO_WINDOW_FLAGS = (
     getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -566,12 +569,8 @@ def _resolve_prep_python() -> Path:
     explicit = os.environ.get("VIDEO_CAPTIONER_PREP_PYTHON", "").strip()
     if explicit:
         candidates.append(Path(explicit).expanduser())
-    qwen_home = Path(
-        os.environ.get("QWEN3_ASR_HOME", r"C:\AI\Qwen3-Audio\ASR")
-    ).expanduser()
-    moss_home = Path(
-        os.environ.get("MOSS_ASR_HOME", r"C:\AI\MOSS-Transcribe-Diarize")
-    ).expanduser()
+    qwen_home = resolve_qwen3_asr_home()
+    moss_home = resolve_moss_asr_home()
     candidates.append(qwen_home / ".venv" / "Scripts" / "python.exe")
     candidates.append(qwen_home.parent / ".venv" / "Scripts" / "python.exe")
     candidates.append(moss_home / ".venv" / "Scripts" / "python.exe")
@@ -661,7 +660,7 @@ def run_audio_preprocess(
     if not vad_filter and not ff_mdx_kim2:
         return None
 
-    prep_home = Path(os.environ.get(PREP_HOME_ENV, PREP_DEFAULT_HOME)).expanduser()
+    prep_home = get_prep_home()
     prep_script = prep_home / PREP_SCRIPT_FILENAME
     python_exe = _resolve_prep_python()
     if not prep_script.is_file():

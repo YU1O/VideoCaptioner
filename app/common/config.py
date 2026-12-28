@@ -20,6 +20,7 @@ from qfluentwidgets import (
 )
 
 from app.config import WORK_PATH, SETTINGS_PATH
+from .local_paths import resolve_moss_asr_home, resolve_qwen3_asr_home
 from ..core.entities import (
     LLMServiceEnum,
     SplitTypeEnum,
@@ -208,12 +209,12 @@ class Config(QConfig):
     qwen3_asr_dir = ConfigItem(
         "Qwen3ASR",
         "AsrDir",
-        r"C:\AI\Qwen3-Audio\ASR\models\Qwen3-ASR-1.7B",
+        str(resolve_qwen3_asr_home() / "models" / "Qwen3-ASR-1.7B"),
     )
     qwen3_aligner_dir = ConfigItem(
         "Qwen3ASR",
         "AlignerDir",
-        r"C:\AI\Qwen3-Audio\ASR\models\Qwen3-ForcedAligner-0.6B",
+        str(resolve_qwen3_asr_home() / "models" / "Qwen3-ForcedAligner-0.6B"),
     )
     qwen3_device = OptionsConfigItem(
         "Qwen3ASR", "Device", "cuda", OptionsValidator(["auto", "cuda", "cpu"])
@@ -241,7 +242,7 @@ class Config(QConfig):
     moss_model_dir = ConfigItem(
         "MOSS",
         "ModelDir",
-        r"C:\AI\MOSS-Transcribe-Diarize\models\MOSS-Transcribe-Diarize",
+        str(resolve_moss_asr_home() / "models" / "MOSS-Transcribe-Diarize"),
     )
     moss_device = OptionsConfigItem(
         "MOSS", "Device", "cuda", OptionsValidator(["auto", "cuda", "cpu"])
@@ -250,7 +251,7 @@ class Config(QConfig):
     moss_aligner_dir = ConfigItem(
         "MOSS",
         "AlignerDir",
-        r"C:\AI\Qwen3-Audio\ASR\models\Qwen3-ForcedAligner-0.6B",
+        str(resolve_qwen3_asr_home() / "models" / "Qwen3-ForcedAligner-0.6B"),
     )
     moss_one_word = ConfigItem("MOSS", "OneWord", False, BoolValidator())
     moss_keep_speaker = ConfigItem("MOSS", "KeepSpeaker", False, BoolValidator())

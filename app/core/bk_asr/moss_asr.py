@@ -1,9 +1,9 @@
 # coding=utf-8
 """VideoCaptioner 的本地 MOSS-Transcribe-Diarize 后端。
 
-通过子进程调用 C:\\AI\\moss-transcribe-diarize\\.venv 中的模型；
+通过子进程调用独立 MOSS 项目环境（可通过 MOSS_ASR_HOME 指定）中的模型；
 默认只取句子正文和句子级时间戳，说话人编号保留在桥接 JSON 里但不写入字幕正文。
-开启单字时间戳时，再用 C:\\AI\\Qwen3-Audio\\.venv 中的 Qwen3-ForcedAligner 做二次对齐。
+开启单字时间戳时，再用独立 Qwen3 环境（QWEN3_ASR_HOME）中的 Qwen3-ForcedAligner 做二次对齐。
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List
 
+from ...common.local_paths import resolve_moss_asr_home, resolve_qwen3_asr_home
 from ..utils.logger import setup_logger
 from .asr_data import ASRDataSeg
 from .base import BaseASR
@@ -94,11 +95,9 @@ def _prefix_speakers_on_aligned_segments(
 class MossASR(BaseASR):
     ENGINE_NAME = "MOSS-Transcribe"
     HOME_ENV = "MOSS_ASR_HOME"
-    DEFAULT_HOME = r"C:\AI\MOSS-Transcribe-Diarize"
     BRIDGE_FILENAME = "video_captioner_bridge.py"
 
     ALIGNER_HOME_ENV = "QWEN3_ASR_HOME"
-    ALIGNER_DEFAULT_HOME = r"C:\AI\Qwen3-Audio\ASR"
     ALIGNER_BRIDGE_FILENAME = "video_captioner_aligner_bridge.py"
 
     def __init__(
@@ -200,7 +199,7 @@ class MossASR(BaseASR):
             data = run_engine_bridge(
                 engine_name=self.ENGINE_NAME,
                 home_env=self.HOME_ENV,
-                default_home=self.DEFAULT_HOME,
+                default_home=str(resolve_moss_asr_home(self.model_dir)),
                 bridge_filename=self.BRIDGE_FILENAME,
                 audio_path=target_audio,
                 language=self.language,
@@ -241,7 +240,7 @@ class MossASR(BaseASR):
             aligned = run_engine_bridge(
                 engine_name="Qwen3 Forced Aligner",
                 home_env=self.ALIGNER_HOME_ENV,
-                default_home=self.ALIGNER_DEFAULT_HOME,
+                default_home=str(resolve_qwen3_asr_home(self.aligner_dir)),
                 bridge_filename=self.ALIGNER_BRIDGE_FILENAME,
                 audio_path=target_audio,
                 language="",

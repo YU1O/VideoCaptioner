@@ -29,6 +29,7 @@ from qfluentwidgets import FluentIcon as FIF
 from qfluentwidgets.common.config import ConfigItem, qconfig
 
 from ..common.config import cfg
+from ..common.local_paths import resolve_moss_asr_home, resolve_qwen3_asr_home
 from ..core.entities import (
     LOCAL_VAD_METHODS,
     TranscribeLanguageEnum,
@@ -38,13 +39,8 @@ from .LineEditSettingCard import LineEditSettingCard
 from .SpinBoxSettingCard import DoubleSpinBoxSettingCard
 
 
-def _models_root(env_name: str, default_home: str) -> Path:
-    home = Path(os.environ.get(env_name, default_home)).expanduser()
-    return home / "models"
-
-
-QWEN_MODELS_ROOT = _models_root("QWEN3_ASR_HOME", r"C:\AI\Qwen3-Audio\ASR")
-MOSS_MODELS_ROOT = _models_root("MOSS_ASR_HOME", r"C:\AI\MOSS-Transcribe-Diarize")
+QWEN_MODELS_ROOT = resolve_qwen3_asr_home() / "models"
+MOSS_MODELS_ROOT = resolve_moss_asr_home() / "models"
 
 
 def _norm_path(path: str | Path) -> str:
