@@ -4,10 +4,12 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 from functools import lru_cache
 from pathlib import Path
 
 from ..utils.logger import setup_logger
+from ..utils.subprocess_helper import StreamReader
 from .asr_data import ASRData, ASRDataSeg
 from .base import BaseASR
 
@@ -252,15 +254,18 @@ class FasterWhisperASR(BaseASR):
         if callback is None:
             callback = lambda x, y: None
 
-        temp_dir = Path(tempfile.gettempdir()) / "bk_asr"
-        temp_dir.mkdir(parents=True, exist_ok=True)
-
-        with tempfile.TemporaryDirectory(dir=temp_dir) as temp_path:
+        with tempfile.TemporaryDirectory() as temp_path:
             temp_dir = Path(temp_path)
             wav_path = temp_dir / "audio.wav"
             output_path = wav_path.with_suffix(".srt")
 
-            shutil.copy2(self.audio_path, wav_path)
+            if isinstance(self.audio_path, str):
+                shutil.copy2(self.audio_path, wav_path)
+            else:
+                if self.file_binary:
+                    wav_path.write_bytes(self.file_binary)
+                else:
+                    raise ValueError("No audio data available")
 
             cmd = self._build_command(wav_path)
 
@@ -277,32 +282,70 @@ class FasterWhisperASR(BaseASR):
                 creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
             )
 
+            # 使用独立线程异步读取输出，避免管道阻塞
+            reader = StreamReader(self.process)
+            reader.start_reading()
+
             is_finish = False
             error_msg = ""
+            last_progress = 0
 
-            # 实时打印日志和错误输出
-            while self.process.poll() is None:
-                output = self.process.stdout.readline()
-                output = output.strip()
-                if output:
-                    # 解析进度百分比
-                    if match := re.search(r"(\d+)%", output):
-                        progress = int(match.group(1))
-                        if progress == 100:
+            # 实时处理输出
+            while True:
+                # 检查进程状态
+                if self.process.poll() is not None:
+                    # 进程已结束，等待读取线程收尾并读取剩余输出
+                    time.sleep(0.1)
+                    for stream_name, line in reader.get_remaining_output():
+                        line = line.strip()
+                        if not line:
+                            continue
+                        if match := re.search(r"(\d+)%", line):
+                            progress = int(match.group(1))
+                            if progress == 100:
+                                is_finish = True
+                            mapped_progress = int(5 + (progress * 0.9))
+                            if mapped_progress > last_progress:
+                                last_progress = mapped_progress
+                                callback(mapped_progress, f"{mapped_progress}%")
+                        if "Subtitles are written to" in line:
                             is_finish = True
-                        mapped_progress = int(5 + (progress * 0.9))
-                        callback(mapped_progress, f"{mapped_progress} %")
-                    if "Subtitles are written to" in output:
-                        is_finish = True
-                        callback(100, "识别完成")
-                    if "error" in output:
-                        error_msg += output
-                        logger.error(output)
-                    else:
-                        logger.info(output)
+                            callback(100, "识别完成")
+                        if "error" in line or "Error" in line:
+                            error_msg += line
+                            logger.error(line)
+                        else:
+                            logger.info(line)
+                    break
 
-            # 获取所有输出和错误信息
-            self.process.communicate()
+                # 读取输出
+                output = reader.get_output(timeout=0.1)
+                if not output:
+                    continue
+
+                stream_name, line = output
+                line = line.strip()
+                if not line:
+                    continue
+
+                # 解析进度百分比
+                if match := re.search(r"(\d+)%", line):
+                    progress = int(match.group(1))
+                    if progress == 100:
+                        is_finish = True
+                    mapped_progress = int(5 + (progress * 0.9))
+                    # 只允许进度单调递增
+                    if mapped_progress > last_progress:
+                        last_progress = mapped_progress
+                        callback(mapped_progress, f"{mapped_progress}%")
+                if "Subtitles are written to" in line:
+                    is_finish = True
+                    callback(100, "识别完成")
+                if "error" in line or "Error" in line:
+                    error_msg += line
+                    logger.error(line)
+                else:
+                    logger.info(line)
 
             logger.info("Faster Whisper 返回值: %s", self.process.returncode)
             if not is_finish:

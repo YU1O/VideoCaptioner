@@ -124,16 +124,42 @@
 
 ## 近期筛选记录
 
-### 2026-12-29
+### 2026-12-29 全量筛选（v1.3.3 基线 → upstream/master）
 
-- 上游 `upstream/master` 最新为 `95842ec`（2026-05-24），比 `v1.4.2` 多 4 个提交：Edge TTS 默认配音、桌面发布打包、uv 依赖迁移、GitHub Actions Node 24；当前 `v1.3.3` 代码结构暂不需要。
-- `v1.4.1..v1.4.2` 中：
-  - `d967774` 修复 LLM 日志表格中 `usage` 为 `null` 时 `.get()` 报错；已移植到本地 `app/view/llm_logs_interface.py`（表格和详情弹窗两处均处理）。
-  - `06f3de4` 让 `handle_long_path` 幂等；本地 `app/core/bk_asr/asr_data.py` 已经使用正确的 `\\?\` 前缀，无需移植。
-  - `a3d3dbd` ASS 预览 filter 的 `fontsdir` 路径单引号处理；本地 `app/core/utils/video_utils.py` 已使用 `ass='...'`，且没有对应的预览渲染器，不适用。
-  - `596234e` 大型字幕样式系统、CLI 改进以及一批 core bug 修复（翻译失败处理、VTT/SRT/ASS 解析等）；不建议整包 cherry-pick，后续只按需拆出 core 修复手动移植。
-  - `618433d` 配音 CLI/GUI、`d753521` 发布工作流：暂跳过。
-- 其余候选需要继续从旧版本回迁提交中逐个确认是否已在本地存在，优先选小范围修复。
+- 本地 `v1.3.3`（`b33b389`）的树与上游 `df59289`（2025-03-03）树哈希完全一致（`1f25a4a...`），因此本次按 `df59289..upstream/master`（`95842ec`，2026-05-24）全量筛选，共 113 个提交、109 个非 merge 提交。
+- 结论：把适用于当前 `app\` 旧结构的 bugfix 和小改进手动移植；大型架构重构、新渲染/CLI/打包体系不整体搬运。
+
+#### 本轮已移植
+
+| 上游提交 | 内容 | 本地落地与取舍 |
+| --- | --- | --- |
+| `596234e`（core 子集） | 字幕解析/翻译失败处理 | `asr_data.py`：JSON `indent=2`、ASS 对话内 `\n`→`\N`（保留本地 `81d2305` 的上下顺序）、SRT 多行保留 `\n`、VTT 支持 `[HH:]MM:SS.mmm`/cue id/跳过 WEBVTT-NOTE-STYLE/清理内联标签、`from_ass` 以 `Default` 为原文/`Secondary` 为译文并通过样式存在性判断是否有翻译。`translate.py`：`_translate_chunk` 异常不再静默回退单条，`_parallel_translate` 修正失败块变量，失败段 ≥50% 抛错、少量失败警告。样式系统/CLI/校验器/日志语言迁移未搬。 |
+| `6eefa6d` | 子进程输出流重构 | 新增 `app/core/utils/subprocess_helper.py`；`faster_whisper.py`、`whisper_cpp.py` 改用 `StreamReader` 异步读取 stdout/stderr；faster-whisper 支持 bytes 输入、临时目录处理；whisper-cpp 自动探测 `whisper-cli`/`whisper-cpp`，修复 EOF 忙等并补充异常时终止进程。模型下拉重建部分本地 `8564b2a` 已有。 |
+| `a49d200` | API Key / Base URL 规范化 | `translate.py`、`optimize.py`、`split.py`、`summarization.py` 的 `_init_client` 对 `OPENAI_BASE_URL`、`OPENAI_API_KEY` 做 `strip()`，并用本地 `normalize_base_url()` 补 `/v1`、去尾斜杠；`whisper_api.py` 本地已有。 |
+| `eae456a` | 转录进度条回退 | `faster_whisper.py` 增加 `last_progress` 单调保护并修复大小写 `Error` 判断；`local_bridge.py` 本地本来就是单调进度；本地没有 `ChunkedASR` 架构。 |
+| `23dea33` | 设置/转录页小修 | 去掉 Faster Whisper 设置标题多余括号；“Faster Whisper 设置”；`transcription_interface.py` 的 `update_info()` 恢复 `reset_ui()`；`faster_whisper.py` 错误行同时匹配 `error`/`Error`；枚举顺序/标签微调未搬。 |
+| `6119aef` | WhisperCpp 自动探测与媒体信息 | `whisper_cpp.py` 自动探测 `whisper-cli`/`whisper-cpp`；`video_utils.get_video_info()` 支持纯音频文件（视频字段为 0、不提取缩略图），并拒绝既无视频流也无音频流的文件；`video_info_thread.py` 更新错误提示。 |
+| `9301050`（小修） | ASS 分辨率/翻译判定 | `to_ass()` 增加 `video_width`/`video_height` 参数（默认 1280x720）；`from_ass()` 以 `Default`/`Secondary` 同时存在判断译文；其余 import/类型清理未搬。 |
+| `ec39bc5`、`4d1db6f` | 下载文件名过长 | `video_download_thread.py` 的 `outtmpl.default` 改为 `%(title).200s.%(ext)s`（采用 `4d1db6f` 的最终值）。 |
+| `d967774` | LLM 日志空 usage | 上一轮已移植到 `llm_logs_interface.py`（提交 `024be00`），本轮复核无需重复。 |
+
+#### 本地已有对应实现或已由早期回迁覆盖
+
+- `9a2136b`（剪映接口版本，本地 `ff57f0c`）、`6eefa6d` UI 部分（本地 `8564b2a`）、`d0d8c66`（多音轨/音频处理，本地 `025bd0b` 等）、`62e9840`（ASR/视频信息适配）、`1f54b70`（缓存能力，本地已有 `CacheManager` 等价实现，不引入新 diskcache 架构）
+- `779e3ca`（Whisper API 连接测试）、`b528cac`（模型配置/平台适配）、`c9c3aa2`/`d12e18c`（视频质量 CRF/预设，本地 `83e6b7e`）、`2995dcb`（音频流信息，本地已有）、`617ef6d`（aria2c 配置，本地已有）、`9900001`（语言检测/分段基础，本地 `split.py` 已有）、`86c3834`（RTX 50 `float16` 等，本地 `6576c0b` 已有；其余日志微调不搬）
+- `eed4773`（FasterWhisper 幻觉过滤，本地 `6576c0b`）、`7356a39`（ASS 上下顺序，本地 `81d2305`）、`220de04`（ModelScope 进度回调，本地已有）、`82d16c4`（多线程下载，本地已有 aria2 实现）、`b6e6a5a`（语言自动检测能力，本地 `025bd0b`）、`05bf420`（删除行/文件夹拖入，本地 `ab4e32d`）、`b38da06`/`76dd080`（选中行重译与进度，本地 `025bd0b`）
+- `a4a3485`（配置默认 batch_size/thread_num 本地已是 10/10）、`06f3de4`（`handle_long_path` 幂等，本地已具备）、`a3d3dbd`（本地 ASS 过滤路径已单引号且没有对应预览渲染器）、`e5cd6ef`（platform_utils 本地已是 logger；其余是本地不存在的 optimize/split_by_llm agent 结构）
+
+#### 暂不移植（跳过原因）
+
+- 架构重构 / 新子系统（旧 `app\` 结构不兼容，收益大且风险高）：`857d9d2`、`2293c17`、`c19e6f0`、`2a945fb`、`9e6843f`、`339646d`、`0a0708a`、`a52f2ed`、`ae338c6`、`b36b056`、`0da91eb`、`059d696`、`eb0a2a0`、`4c9e6eb`、`ec63863`、`ce65e3b`、`292a9c1`、`905a9cf`、`e8611b1`、`2eecfa4`、`17118d9`、`721a3c2`、`13d2327`、`4147ff8`、`618433d`、`00a6dfe`、`fdab06b`、`b1a276e`、`9623468`
+- 依赖/发布/CI/文档/测试/清理：`adc10ef`、`f7cc478`、`2225e99`、`8fe4c65`、`d455e86`、`2b9244d`、`e6ec39b`、`65782c6`、`c626075`、`e3922f9`、`273b57b`、`cc72fe0`、`c507870`、`85bc07e`、`7d8329d`、`aec3e39`、`8dc18f1`、`ab0e8f5`、`3e688f3`、`153cd14`、`afd7cc4`、`160ded0`、`b815b32`、`5607b30`、`e47a860`、`472baad`、`bc60f29`、`f332d9e`、`d753521`、`8b1a347`、`4ad3604`、`b38a361`、`d88cac0`、`a8c126b`、`30332de`、`62805a2`、`825e758`、`575d602`
+- 可选项/主观改动或不适用于本地：`3227f29`（resource 英文翻译，资源目录暂不同步）、`b58d878`（删除 `needs_remove_punctuation`，本地仍在使用）、`ffc8d0c`（引入 `langdetect` 依赖识别双语 SRT；本地方案改为保留多行文本并用现有启发式判断）、`74c9b52`（新版 optimize/split_by_llm agent 流程，本地无此结构）、`e5cd6ef`（同上，日志文案）、`fc95c50`、`676c879`、`a61bfde`（本地已有 LLM 日志基础实现，新增设置项/提示词调优不改变用户现有翻译行为）、`11a6463`（macOS whisper GPU 路径）、`a4a3485` 中的 `subtitle_thread` 注释保存（本地保留当前保存行为）
+
+#### 筛选结论
+
+- 属于当前旧架构、明确是 bugfix 且低风险的改动已在本轮落地：字幕解析/ASS 换行/翻译失败保护、API 配置规范化、子进程输出读取与 whisper-cpp 自动探测、纯音频信息、进度单调、下载文件名长度等。
+- 后续若上游继续更新，优先按“bugfix > 小功能 > 重构”为标准筛选；涉及 `videocaptioner/core` 新路径的提交先对照本地 `app/core` 同名模块手工拆分。
 
 ## 选择性回迁上游的工作流
 

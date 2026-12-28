@@ -31,6 +31,7 @@ from app.core.llm.request_logger import (
     create_logging_http_client,
     log_llm_response,
 )
+from app.core.llm.base_url import normalize_base_url
 from app.core.utils.logger import setup_logger
 
 
@@ -115,14 +116,16 @@ class BaseTranslator(ABC):
 
     def _parallel_translate(self, chunks: List[Dict[str, str]]) -> Dict[str, str]:
         """并行翻译所有块"""
-        futures = []
+        future_to_chunk = {}
         translated_dict = {}
+        failed_count = 0
+        total_segments = sum(len(chunk) for chunk in chunks)
 
         for chunk in chunks:
             future = self.executor.submit(self._safe_translate_chunk, chunk)
-            futures.append(future)
+            future_to_chunk[future] = chunk
 
-        for future in as_completed(futures):
+        for future in as_completed(future_to_chunk):
             if not self.is_running:
                 logger.info("翻译器已停止运行，退出翻译")
                 break
@@ -130,10 +133,24 @@ class BaseTranslator(ABC):
                 result = future.result()
                 translated_dict.update(result)
             except Exception as e:
+                failed_chunk = future_to_chunk[future]
+                failed_count += len(failed_chunk)
                 logger.error(f"翻译块失败：{str(e)}")
-                # 对于失败的块，保留原文
-                for k, v in chunk.items():
+                # 对于失败的块，保留原文并标记错误
+                for k, v in failed_chunk.items():
                     translated_dict[k] = f"{v}||ERROR"
+
+        # 失败率过高时直接报错，避免静默输出全是原文/错误标记的字幕
+        if failed_count > 0 and total_segments > 0:
+            fail_rate = failed_count / total_segments
+            if fail_rate >= 0.5:
+                raise RuntimeError(
+                    f"翻译失败：{failed_count}/{total_segments} 段翻译失败（{fail_rate:.0%}），"
+                    "请检查 API Key、网络连接或模型配置"
+                )
+            logger.warning(
+                f"部分翻译失败：{failed_count}/{total_segments} 段翻译失败"
+            )
 
         return translated_dict
 
@@ -217,13 +234,13 @@ class OpenAITranslator(BaseTranslator):
 
     def _init_client(self):
         """初始化OpenAI客户端"""
-        base_url = os.getenv("OPENAI_BASE_URL")
-        api_key = os.getenv("OPENAI_API_KEY")
-        if not (base_url and api_key):
+        raw_base_url = (os.getenv("OPENAI_BASE_URL") or "").strip()
+        api_key = (os.getenv("OPENAI_API_KEY") or "").strip()
+        if not (raw_base_url and api_key):
             raise ValueError("环境变量 OPENAI_BASE_URL 和 OPENAI_API_KEY 必须设置")
 
         self.client = OpenAI(
-            base_url=base_url,
+            base_url=normalize_base_url(raw_base_url),
             api_key=api_key,
             http_client=create_logging_http_client(),
         )
@@ -295,11 +312,8 @@ class OpenAITranslator(BaseTranslator):
 
             return result
         except Exception as e:
-            try:
-                return self._translate_chunk_single(subtitle_chunk)
-            except Exception as e:
-                logger.error(f"翻译失败：{str(e)}")
-                raise RuntimeError(f"OpenAI API调用失败：{str(e)}")
+            logger.error(f"翻译失败：{str(e)}")
+            raise RuntimeError(f"OpenAI API调用失败：{str(e)}") from e
 
     def _translate_chunk_single(self, subtitle_chunk: Dict[str, str]) -> Dict[str, str]:
         """单条翻译模式"""
@@ -345,7 +359,7 @@ class OpenAITranslator(BaseTranslator):
                 result[idx] = translated_text
             except Exception as e:
                 logger.error(f"单条翻译失败 {idx}: {str(e)}")
-                result[idx] = "ERROR"  # 如果翻译失败，返回错误标记
+                raise RuntimeError(f"单条翻译失败 {idx}: {str(e)}") from e
 
         return result
 
