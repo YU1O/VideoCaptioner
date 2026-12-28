@@ -13,7 +13,8 @@
   - `upstream`：`https://github.com/WEIFENG2333/VideoCaptioner.git`（推送地址已设为 `no_push`）
 - 主分支：`local-asr-bridge`
 - 本地基线标签：`local-2026-12-28`（`dc7b46c`）
-- 上游对照标签：`v1.3.3`（本地版本来源）、`v1.4.2`（已检查的上游最新版本）
+- 上游参考版本：`v1.4.1`、`v1.4.2`（已拉取的上游 tag；`upstream/master` 当前为 `95842ec`，2026-05-24）
+- 注意：本地 fork 历史和上游仓库没有共同 merge-base（上游历史经过重写），不要用 `v1.3.3..v1.4.2` 统计上游提交；按相邻上游发布 tag 对比，或用 `git diff v1.3.3 v1.4.2` 看文件差异。
 
 仓库内容与安装目录的对应关系：
 
@@ -121,6 +122,19 @@
 - 文本文件仅换行符（LF/CRLF）不同时视为未变化，不重复覆盖
 - 不会改动 `runtime\`、`resource\`、`AppData\` 和模型
 
+## 近期筛选记录
+
+### 2026-12-29
+
+- 上游 `upstream/master` 最新为 `95842ec`（2026-05-24），比 `v1.4.2` 多 4 个提交：Edge TTS 默认配音、桌面发布打包、uv 依赖迁移、GitHub Actions Node 24；当前 `v1.3.3` 代码结构暂不需要。
+- `v1.4.1..v1.4.2` 中：
+  - `d967774` 修复 LLM 日志表格中 `usage` 为 `null` 时 `.get()` 报错；本地 `app/view/llm_logs_interface.py` 第 414 行同样存在这个问题，可作为候选修复（详情弹窗第 56 行也有同类写法，可一并处理）。
+  - `06f3de4` 让 `handle_long_path` 幂等；本地 `app/core/bk_asr/asr_data.py` 已经使用正确的 `\\?\` 前缀，无需移植。
+  - `a3d3dbd` ASS 预览 filter 的 `fontsdir` 路径单引号处理；本地 `app/core/utils/video_utils.py` 已使用 `ass='...'`，且没有对应的预览渲染器，不适用。
+  - `596234e` 大型字幕样式系统、CLI 改进以及一批 core bug 修复（翻译失败处理、VTT/SRT/ASS 解析等）；不建议整包 cherry-pick，后续只按需拆出 core 修复手动移植。
+  - `618433d` 配音 CLI/GUI、`d753521` 发布工作流：暂跳过。
+- 其余候选需要继续从旧版本回迁提交中逐个确认是否已在本地存在，优先选小范围修复。
+
 ## 选择性回迁上游的工作流
 
 ### 1. 确认工作区干净并更新上游引用
@@ -134,11 +148,17 @@ git -C $repo -c http.proxy=http://127.0.0.1:7897 fetch upstream --tags
 ### 2. 查看候选改动
 
 ```powershell
-# 上次对照版本到新版本之间的提交
-git -C $repo log --oneline --decorate v1.3.3..upstream/v1.4.2
+# 相邻上游版本之间的提交（推荐）
+git -C $repo log --oneline --decorate v1.4.1..v1.4.2
 
-# 只看某个路径的改动
-git -C $repo log --stat v1.3.3..upstream/v1.4.2 -- app/core/subtitle_processor
+# 最近正式版之后的未发布提交
+git -C $repo log --oneline --decorate v1.4.2..upstream/master
+
+# 只看某个路径的改动（重构后的路径使用 videocaptioner/...）
+git -C $repo log --stat v1.4.1..v1.4.2 -- videocaptioner/core
+
+# 对比两个版本的目录差异
+git -C $repo diff --stat v1.3.3 v1.4.2
 
 # 查看某个提交的具体修改
 git -C $repo show <commit> --stat
@@ -147,8 +167,8 @@ git -C $repo show <commit> -- <path>
 
 ### 3. 选择性移植
 
-- 上游提交改动范围小、目标文件在本地未大改时，优先用 `git cherry-pick -x <commit>`。
-- 上游 `v1.4.x` 做了目录重构（`app\` 迁到 `videocaptioner\ui\` 和 `videocaptioner\core\`），不能直接整体 merge/rebase。遇到路径迁移的提交，用 `git show upstream/v1.4.2:<new_path>` 对照新文件，把需要的 hunks 手动移植到当前 `app\` 结构。
+- 先用 `git show <commit>` 确认改动文件路径。若正好是本地现有的 `app\...` 路径且本地未大改，可尝试 `git cherry-pick -x <commit>`；上游 `v1.4.x` 重构后的提交使用 `videocaptioner\...` 路径，需手动移植到当前 `app\` 对应文件。
+- 上游 `v1.4.x` 做了目录重构（`app\` 迁到 `videocaptioner\ui\` 和 `videocaptioner\core\`），不能直接整体 merge/rebase。遇到路径迁移的提交，用 `git show v1.4.2:<new_path>` 对照新文件，把需要的 hunks 手动移植到当前 `app\` 结构。
 - 涉及本地 ASR 桥接改动过的文件时，先对照 `git diff v1.3.3..HEAD -- <file>`，避免覆盖本地定制。
 - 建议每次回迁在临时分支进行并验证后再合回 `local-asr-bridge`：
 
