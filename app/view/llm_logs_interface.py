@@ -53,7 +53,7 @@ class LogDetailDialog(MessageBoxBase):
         duration = self.log_entry.get("duration_ms", 0) / 1000
         stage = self.log_entry.get("stage", "") or "-"
 
-        usage = self.log_entry.get("response", {}).get("usage", {})
+        usage = self.log_entry.get("response", {}).get("usage") or {}
         prompt_tokens = usage.get("prompt_tokens", 0)
         completion_tokens = usage.get("completion_tokens", 0)
 
@@ -411,7 +411,7 @@ class LLMLogsInterface(QWidget):
             self.table.setItem(row, 5, self._create_item(f"{duration:.1f}s"))
 
             # 总 Tokens
-            usage = log.get("response", {}).get("usage", {})
+            usage = log.get("response", {}).get("usage") or {}
             total_tokens = usage.get("total_tokens", 0)
             if not total_tokens:
                 total_tokens = usage.get("prompt_tokens", 0) + usage.get(

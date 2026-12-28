@@ -128,7 +128,7 @@
 
 - 上游 `upstream/master` 最新为 `95842ec`（2026-05-24），比 `v1.4.2` 多 4 个提交：Edge TTS 默认配音、桌面发布打包、uv 依赖迁移、GitHub Actions Node 24；当前 `v1.3.3` 代码结构暂不需要。
 - `v1.4.1..v1.4.2` 中：
-  - `d967774` 修复 LLM 日志表格中 `usage` 为 `null` 时 `.get()` 报错；本地 `app/view/llm_logs_interface.py` 第 414 行同样存在这个问题，可作为候选修复（详情弹窗第 56 行也有同类写法，可一并处理）。
+  - `d967774` 修复 LLM 日志表格中 `usage` 为 `null` 时 `.get()` 报错；已移植到本地 `app/view/llm_logs_interface.py`（表格和详情弹窗两处均处理）。
   - `06f3de4` 让 `handle_long_path` 幂等；本地 `app/core/bk_asr/asr_data.py` 已经使用正确的 `\\?\` 前缀，无需移植。
   - `a3d3dbd` ASS 预览 filter 的 `fontsdir` 路径单引号处理；本地 `app/core/utils/video_utils.py` 已使用 `ass='...'`，且没有对应的预览渲染器，不适用。
   - `596234e` 大型字幕样式系统、CLI 改进以及一批 core bug 修复（翻译失败处理、VTT/SRT/ASS 解析等）；不建议整包 cherry-pick，后续只按需拆出 core 修复手动移植。
