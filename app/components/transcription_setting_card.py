@@ -29,7 +29,6 @@ from ..core.entities import (
     WhisperModelEnum,
 )
 from ..core.utils.platform_utils import is_macos
-from .EditComboBoxSettingCard import EditComboBoxSettingCard
 from .FasterWhisperSettingWidget import FasterWhisperSettingWidget
 from .LineEditSettingCard import LineEditSettingCard
 from .LocalASRInfoWidget import LocalASRInfoWidget

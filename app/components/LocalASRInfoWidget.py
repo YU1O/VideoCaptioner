@@ -14,10 +14,9 @@ import os
 from pathlib import Path
 
 from PyQt5.QtCore import Qt
-from PyQt5.QtWidgets import QCompleter, QFileDialog, QVBoxLayout, QWidget
+from PyQt5.QtWidgets import QFileDialog, QVBoxLayout, QWidget
 from qfluentwidgets import (
     ComboBoxSettingCard,
-    EditableComboBox,
     InfoBar,
     PushButton,
     SettingCard,
@@ -37,6 +36,7 @@ from ..core.entities import (
 )
 from ..core.utils.platform_utils import open_folder
 from .LineEditSettingCard import LineEditSettingCard
+from .SearchableComboBox import SearchableComboBox
 from .SpinBoxSettingCard import DoubleSpinBoxSettingCard
 
 
@@ -73,64 +73,6 @@ def _read_model_kind(folder: Path) -> str:
     return ""
 
 
-class SearchableModelComboBox(EditableComboBox):
-    """可输入搜索的模型下拉框，未匹配到候选项时恢复为当前有效选择。"""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self._last_valid_index = -1
-        self.editingFinished.connect(self._restore_valid_selection)
-
-    def set_last_valid_index(self, index: int):
-        if 0 <= index < self.count() and self.itemData(index):
-            self._last_valid_index = index
-
-    def _find_match(self, text: str) -> int:
-        lowered = text.lower()
-        exact = []
-        partial = []
-        for index in range(self.count()):
-            if not self.itemData(index):
-                continue
-            label = self.itemText(index)
-            if label == text:
-                return index
-            if label.lower() == lowered:
-                exact.append(index)
-            elif lowered in label.lower():
-                partial.append(index)
-        if exact:
-            return exact[0]
-        if len(partial) == 1:
-            return partial[0]
-        return -1
-
-    def _restore_valid_selection(self):
-        if self.count() == 0:
-            return
-        text = self.currentText().strip()
-        for index in range(self.count()):
-            if self.itemData(index) and self.itemText(index) == text:
-                self._last_valid_index = index
-                return
-        if (
-            0 <= self._last_valid_index < self.count()
-            and self.itemData(self._last_valid_index)
-        ):
-            self.setCurrentIndex(self._last_valid_index)
-
-    def _onReturnPressed(self):
-        text = self.currentText().strip()
-        if not text:
-            self._restore_valid_selection()
-            return
-        match = self._find_match(text)
-        if match >= 0:
-            self.setCurrentIndex(match)
-        else:
-            self._restore_valid_selection()
-
-
 class ModelSelectSettingCard(SettingCard):
     """模型下拉选择卡片：自动扫描模型目录，也允许手动选择外部文件夹。"""
 
@@ -150,7 +92,7 @@ class ModelSelectSettingCard(SettingCard):
         self.model_kind = model_kind
         self._syncing = False
 
-        self.comboBox = SearchableModelComboBox(self)
+        self.comboBox = SearchableComboBox(self)
         self.comboBox.setMinimumWidth(300)
         self.comboBox.setPlaceholderText(self.tr("输入模型名称搜索或点击下拉选择"))
 
@@ -239,16 +181,7 @@ class ModelSelectSettingCard(SettingCard):
             self._syncing = False
 
     def _setup_completer(self):
-        labels = [
-            self.comboBox.itemText(i)
-            for i in range(self.comboBox.count())
-            if self.comboBox.itemData(i)
-        ]
-        completer = QCompleter(labels, self)
-        completer.setCaseSensitivity(Qt.CaseInsensitive)
-        completer.setFilterMode(Qt.MatchContains)
-        completer.setMaxVisibleItems(12)
-        self.comboBox.setCompleter(completer)
+        self.comboBox.refresh_search_items()
 
     def _on_combo_changed(self, index):
         if self._syncing or index < 0:

@@ -40,7 +40,6 @@ from qfluentwidgets import (
 
 from app.common.config import cfg
 from app.core.utils.platform_utils import open_folder
-from app.components.EditComboBoxSettingCard import EditComboBoxSettingCard
 from app.components.LineEditSettingCard import LineEditSettingCard
 from app.components.SpinBoxSettingCard import DoubleSpinBoxSettingCard
 from app.config import BIN_PATH, CACHE_PATH, MODEL_PATH
@@ -53,6 +52,8 @@ from app.core.entities import (
 from app.core.utils.logger import setup_logger
 from app.thread.file_download_thread import FileDownloadThread
 from app.thread.modelscope_download_thread import ModelscopeDownloadThread
+
+from .SearchableComboBox import SearchableComboBoxSettingCard
 
 logger = setup_logger("whisper_download")
 
@@ -549,7 +550,7 @@ class WhisperCppSettingWidget(QWidget):
         )
 
         # 模型选择
-        self.model_card = ComboBoxSettingCard(
+        self.model_card = SearchableComboBoxSettingCard(
             cfg.whisper_model,
             FIF.ROBOT,
             self.tr("模型"),
@@ -568,6 +569,7 @@ class WhisperCppSettingWidget(QWidget):
             if model_config and (MODEL_PATH / model_config["value"]).exists():
                 continue
             self.model_card.comboBox.removeItem(i)
+        self.model_card.refresh_search_items()
 
         # 语言选择
         self.language_card = ComboBoxSettingCard(

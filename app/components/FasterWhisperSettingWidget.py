@@ -35,7 +35,6 @@ from qfluentwidgets import (
 )
 
 from app.common.config import cfg
-from app.components.EditComboBoxSettingCard import EditComboBoxSettingCard
 from app.components.LineEditSettingCard import LineEditSettingCard
 from app.components.SpinBoxSettingCard import DoubleSpinBoxSettingCard
 from app.config import BIN_PATH, CACHE_PATH, MODEL_PATH
@@ -57,8 +56,8 @@ from ..core.entities import (
     VadMethodEnum,
     WhisperModelEnum,
 )
-from .EditComboBoxSettingCard import EditComboBoxSettingCard
 from .LineEditSettingCard import LineEditSettingCard
+from .SearchableComboBox import SearchableComboBoxSettingCard
 
 # 在文件开头添加常量定义
 FASTER_WHISPER_PROGRAMS = [
@@ -702,7 +701,7 @@ class FasterWhisperSettingWidget(QWidget):
         )
 
         # 模型选择
-        self.model_card = ComboBoxSettingCard(
+        self.model_card = SearchableComboBoxSettingCard(
             cfg.faster_whisper_model,
             FIF.ROBOT,
             self.tr("模型"),
@@ -728,6 +727,7 @@ class FasterWhisperSettingWidget(QWidget):
                 if model_bin_path.exists():
                     continue
             self.model_card.comboBox.removeItem(i)
+        self.model_card.refresh_search_items()
 
         # 创建管理模型卡片
         self.manage_model_card = HyperlinkCard(
