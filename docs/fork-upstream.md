@@ -157,6 +157,7 @@
 | `9301050`（小修） | ASS 分辨率/翻译判定 | `to_ass()` 增加 `video_width`/`video_height` 参数（默认 1280x720）；`from_ass()` 以 `Default`/`Secondary` 同时存在判断译文；其余 import/类型清理未搬。 |
 | `ec39bc5`、`4d1db6f` | 下载文件名过长 | `video_download_thread.py` 的 `outtmpl.default` 改为 `%(title).200s.%(ext)s`（采用 `4d1db6f` 的最终值）。 |
 | `d967774` | LLM 日志空 usage | 上一轮已移植到 `llm_logs_interface.py`（提交 `024be00`），本轮复核无需重复。 |
+| `ffc8d0c`（无依赖方案） | 双语 SRT 识别 | `asr_data.py` 新增轻量语言判断（Unicode 文字体系 + 拉丁语言停用词），不引入 `langdetect`；仅统计 2 行字幕块，不同语言比例 ≥70% 时按双语拆分，允许少量单行/多行块混入，单语多行字幕保留原文换行；新增 `tests/test_asr_data.py` 回归测试。 |
 
 #### 本地已有对应实现或已由早期回迁覆盖
 
@@ -169,7 +170,7 @@
 
 - 架构重构 / 新子系统（旧 `app\` 结构不兼容，收益大且风险高）：`857d9d2`、`2293c17`、`c19e6f0`、`2a945fb`、`9e6843f`、`339646d`、`0a0708a`、`a52f2ed`、`ae338c6`、`b36b056`、`0da91eb`、`059d696`、`eb0a2a0`、`4c9e6eb`、`ec63863`、`ce65e3b`、`292a9c1`、`905a9cf`、`e8611b1`、`2eecfa4`、`17118d9`、`721a3c2`、`13d2327`、`4147ff8`、`618433d`、`00a6dfe`、`fdab06b`、`b1a276e`、`9623468`
 - 依赖/发布/CI/文档/测试/清理：`adc10ef`、`f7cc478`、`2225e99`、`8fe4c65`、`d455e86`、`2b9244d`、`e6ec39b`、`65782c6`、`c626075`、`e3922f9`、`273b57b`、`cc72fe0`、`c507870`、`85bc07e`、`7d8329d`、`aec3e39`、`8dc18f1`、`ab0e8f5`、`3e688f3`、`153cd14`、`afd7cc4`、`160ded0`、`b815b32`、`5607b30`、`e47a860`、`472baad`、`bc60f29`、`f332d9e`、`d753521`、`8b1a347`、`4ad3604`、`b38a361`、`d88cac0`、`a8c126b`、`30332de`、`62805a2`、`825e758`、`575d602`
-- 可选项/主观改动或不适用于本地：`3227f29`（resource 英文翻译，资源目录暂不同步）、`b58d878`（删除 `needs_remove_punctuation`，本地仍在使用）、`ffc8d0c`（引入 `langdetect` 依赖识别双语 SRT；本地方案改为保留多行文本并用现有启发式判断）、`74c9b52`（新版 optimize/split_by_llm agent 流程，本地无此结构）、`e5cd6ef`（同上，日志文案）、`fc95c50`、`676c879`、`a61bfde`（本地已有 LLM 日志基础实现，新增设置项/提示词调优不改变用户现有翻译行为）、`11a6463`（macOS whisper GPU 路径）、`a4a3485` 中的 `subtitle_thread` 注释保存（本地保留当前保存行为）
+- 可选项/主观改动或不适用于本地：`3227f29`（resource 英文翻译，资源目录暂不同步）、`b58d878`（删除 `needs_remove_punctuation`，本地仍在使用）、`74c9b52`（新版 optimize/split_by_llm agent 流程，本地无此结构）、`e5cd6ef`（同上，日志文案）、`fc95c50`、`676c879`、`a61bfde`（本地已有 LLM 日志基础实现，新增设置项/提示词调优不改变用户现有翻译行为）、`11a6463`（macOS whisper GPU 路径）、`a4a3485` 中的 `subtitle_thread` 注释保存（本地保留当前保存行为）
 
 #### 筛选结论
 

@@ -26,6 +26,145 @@ def handle_long_path(path: str) -> str:
     return path
 
 
+# 轻量字幕语言判断：不引入 langdetect，按 Unicode 文字体系 + 常见拉丁语言停用词区分
+_SCRIPT_PATTERNS = {
+    "han": re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]"),
+    "kana": re.compile(r"[\u3040-\u30ff\u31f0-\u31ff]"),
+    "hangul": re.compile(r"[\uac00-\ud7af\u1100-\u11ff\u3130-\u318f]"),
+    "latin": re.compile(r"[A-Za-z\u00c0-\u024f\u1e00-\u1eff]"),
+    "cyrillic": re.compile(r"[\u0400-\u052f]"),
+    "arabic": re.compile(r"[\u0600-\u06ff\u0750-\u077f\u08a0-\u08ff]"),
+    "hebrew": re.compile(r"[\u0590-\u05ff]"),
+    "devanagari": re.compile(r"[\u0900-\u097f]"),
+    "thai": re.compile(r"[\u0e00-\u0e7f]"),
+    "greek": re.compile(r"[\u0370-\u03ff]"),
+}
+
+_SCRIPT_LANGUAGE_MAP = {
+    "cyrillic": "cyrillic",
+    "arabic": "ar",
+    "hebrew": "he",
+    "devanagari": "hi",
+    "thai": "th",
+    "greek": "el",
+}
+
+# 只用来辅助区分拉丁字母语言；命中不足时回退为通用的 latin，避免误判
+_LATIN_STOPWORDS = {
+    "en": {
+        "the", "and", "to", "of", "a", "in", "is", "you", "that", "it",
+        "for", "on", "with", "as", "are", "this", "be", "not", "have", "i",
+        "we", "they", "he", "she", "what", "how", "do", "does", "can", "will",
+        "my", "your", "our", "me", "was", "were", "at", "by", "from", "but",
+        "or", "an", "if", "so", "know", "just", "like", "don't", "it's",
+        "i'm", "you're", "hello", "thank", "thanks", "please", "yes",
+    },
+    "fr": {
+        "le", "la", "les", "un", "une", "des", "de", "du", "et", "est", "en",
+        "que", "qui", "dans", "pour", "pas", "ce", "cette", "il", "elle",
+        "vous", "nous", "je", "tu", "ne", "sur", "avec", "au", "aux", "se",
+        "son", "sa", "ses", "mais", "ou", "où", "comme", "tout", "bien",
+        "bonjour", "merci", "oui", "non", "s'il", "plaît",
+    },
+    "de": {
+        "der", "die", "das", "und", "ist", "nicht", "ein", "eine", "ich",
+        "du", "er", "sie", "es", "wir", "ihr", "zu", "mit", "auf", "für",
+        "von", "den", "dem", "des", "sich", "auch", "wie", "was", "wer", "wo",
+        "aber", "oder", "wenn", "noch", "schon", "hallo", "danke", "ja",
+        "nein",
+    },
+    "es": {
+        "el", "la", "los", "las", "un", "una", "y", "es", "en", "que", "de",
+        "del", "por", "para", "con", "no", "se", "su", "sus", "me", "te", "lo",
+        "como", "pero", "más", "hola", "gracias", "sí", "está", "son",
+    },
+    "pt": {
+        "o", "a", "os", "as", "um", "uma", "e", "é", "em", "que", "de",
+        "do", "da", "dos", "das", "para", "com", "não", "se", "por", "mais",
+        "como", "mas", "você", "eu", "ele", "ela", "olá", "obrigado",
+        "obrigada", "sim",
+    },
+    "it": {
+        "il", "lo", "la", "i", "gli", "le", "un", "una", "e", "è", "in",
+        "che", "di", "del", "della", "per", "con", "non", "si", "su", "come",
+        "ma", "più", "ciao", "grazie", "sì", "sono",
+    },
+    "nl": {
+        "de", "het", "een", "en", "is", "niet", "ik", "jij", "hij", "zij",
+        "wij", "van", "op", "met", "voor", "dat", "die", "dit", "er", "maar",
+        "of", "hoe", "wat", "hallo", "dank", "ja", "nee",
+    },
+}
+_LATIN_LANGUAGE_LABELS = set(_LATIN_STOPWORDS) | {"latin"}
+
+
+def _detect_latin_language(text: str) -> str:
+    tokens = re.findall(
+        r"[a-z\u00c0-\u024f\u1e00-\u1eff]+(?:'[a-z]+)?",
+        text.lower().replace("’", "'"),
+    )
+    if not tokens:
+        return "latin"
+
+    scores = {
+        lang: sum(1 for token in tokens if token in words)
+        for lang, words in _LATIN_STOPWORDS.items()
+    }
+    best_lang, best_score = max(scores.items(), key=lambda item: item[1])
+    if best_score == 0:
+        return "latin"
+    second_score = max(
+        (score for lang, score in scores.items() if lang != best_lang), default=0
+    )
+    if best_score <= second_score:
+        return "latin"
+    return best_lang
+
+
+def _detect_language_hint(text: str) -> str:
+    """Return a lightweight language/script label for one subtitle line."""
+    if not text:
+        return ""
+    # 去掉常见字幕标签，避免 HTML/ASS 标记干扰文字统计
+    cleaned = re.sub(r"<[^>]+>|\{[^}]*\}", " ", text)
+    counts = {
+        name: len(pattern.findall(cleaned))
+        for name, pattern in _SCRIPT_PATTERNS.items()
+    }
+    total = sum(counts.values())
+    if total == 0:
+        return ""
+
+    han = counts["han"]
+    kana = counts["kana"]
+    hangul = counts["hangul"]
+    if kana > 0 and han + kana >= total * 0.5:
+        return "ja"
+    if hangul > 0 and hangul >= total * 0.5:
+        return "ko"
+
+    dominant = max(counts, key=counts.get)
+    if dominant == "han":
+        return "zh"
+    if dominant == "latin":
+        return _detect_latin_language(cleaned)
+    return _SCRIPT_LANGUAGE_MAP.get(dominant, dominant)
+
+
+def _is_different_language(first: str, second: str) -> bool:
+    first_lang = _detect_language_hint(first)
+    second_lang = _detect_language_hint(second)
+    if not first_lang or not second_lang or first_lang == second_lang:
+        return False
+    # 同属拉丁字母但其中一方无法确定具体语言时，不按不同语言处理
+    if (
+        first_lang in _LATIN_LANGUAGE_LABELS
+        and second_lang in _LATIN_LANGUAGE_LABELS
+    ):
+        return first_lang != "latin" and second_lang != "latin"
+    return True
+
+
 class ASRDataSeg:
     def __init__(
         self, text: str, start_time: int, end_time: int, translated_text: str = ""
@@ -555,34 +694,24 @@ class ASRData:
         """
         从SRT格式的字符串创建ASRData实例。
 
+        通过轻量语言特征区分双语字幕（原文 + 译文）和多行单语字幕，
+        不依赖外部语言检测库。
+
         :param srt_str: 包含SRT格式字幕的字符串。
         :return: 解析后的ASRData实例。
         """
-        segments = []
         srt_time_pattern = re.compile(
             r"(\d{2}):(\d{2}):(\d{1,2})[.,](\d{3})\s-->\s(\d{2}):(\d{2}):(\d{1,2})[.,](\d{3})"
         )
         blocks = re.split(r"\n\s*\n", srt_str.strip())
 
-        # 如果超过96%的块都超过4行，说明可能包含翻译文本
-        blocks_lines_count = [len(block.splitlines()) for block in blocks]
-        if (
-            len(blocks_lines_count) > 0
-            and all(count <= 4 for count in blocks_lines_count)
-            and sum(count == 4 for count in blocks_lines_count)
-            / len(blocks_lines_count)
-            >= 0.98
-        ):
-            has_translated_subtitle = True
-        else:
-            has_translated_subtitle = False
-
+        parsed_blocks = []
         for block in blocks:
             lines = block.splitlines()
             if len(lines) < 3:  # 至少需要3行：序号、时间戳和文本
                 continue
 
-            match = srt_time_pattern.match(lines[1])
+            match = srt_time_pattern.match(lines[1].strip())
             if not match:
                 continue
 
@@ -603,9 +732,30 @@ class ASRData:
                     time_parts[7],
                 ]
             )
-
             text_lines = lines[2:]
-            if has_translated_subtitle and len(text_lines) >= 2:
+            if text_lines:
+                parsed_blocks.append((start_time, end_time, text_lines))
+
+        # 双语字幕通常每个字幕块有 2 行文本；允许少量单行/多行块混入，
+        # 只要可判断的 2 行块中至少 70% 是不同语言，就按双语字幕处理。
+        pair_votes = []
+        for _, _, text_lines in parsed_blocks:
+            if len(text_lines) != 2:
+                continue
+            first_lang = _detect_language_hint(text_lines[0])
+            second_lang = _detect_language_hint(text_lines[1])
+            if first_lang and second_lang:
+                pair_votes.append(
+                    _is_different_language(text_lines[0], text_lines[1])
+                )
+
+        has_translated_subtitle = (
+            len(pair_votes) > 0 and sum(pair_votes) / len(pair_votes) >= 0.7
+        )
+
+        segments = []
+        for start_time, end_time, text_lines in parsed_blocks:
+            if has_translated_subtitle and len(text_lines) == 2:
                 text = text_lines[0]
                 translated_text = text_lines[1]
                 segments.append(
