@@ -4,7 +4,7 @@ import re
 import difflib
 from concurrent.futures import ThreadPoolExecutor
 from string import Template
-from typing import List, Optional, Union
+from typing import List, Optional, Tuple, Union
 import json
 from concurrent.futures import as_completed
 
@@ -33,6 +33,7 @@ MAX_WORD_COUNT_CJK = 25  # 中日韩文本最大字数
 MAX_WORD_COUNT_ENGLISH = 18  # 英文文本最大单词数
 SEGMENT_THRESHOLD = 300  # 每个分段的最大字数
 MAX_GAP = 1500  # 允许每个词语之间的最大时间间隔（毫秒）
+MAX_SPLIT_STEPS = 2  # Agent loop最大校验反馈次数
 
 
 def is_pure_punctuation(text: str) -> bool:
@@ -174,6 +175,99 @@ def preprocess_segments(
                     seg.text = seg.text + " "
             new_segments.append(seg)
     return new_segments
+
+
+def _validate_split_result(
+    original_text: str,
+    split_result: List[str],
+    max_word_count_cjk: int,
+    max_word_count_english: int,
+) -> Tuple[bool, str]:
+    """验证断句结果：内容一致性、每段长度限制
+
+    Returns: (is_valid, error_feedback)
+    """
+    if not split_result:
+        return False, "No segments found. Split the text with <br> tags."
+
+    original_cleaned = re.sub(r"\s+", " ", original_text)
+    text_is_cjk = is_mainly_cjk(original_cleaned)
+
+    merged_char = "" if text_is_cjk else " "
+    merged = merged_char.join(split_result)
+    merged_cleaned = re.sub(r"\s+", " ", merged)
+
+    matcher = difflib.SequenceMatcher(None, original_cleaned, merged_cleaned)
+    similarity_ratio = matcher.ratio()
+
+    if similarity_ratio < 0.96:
+        differences = []
+        context_size = 5 if text_is_cjk else 20
+
+        for opcode, a0, a1, b0, b1 in matcher.get_opcodes():
+            if opcode == "replace":
+                before = original_cleaned[max(0, a0 - context_size) : a0]
+                orig_part = original_cleaned[a0:a1]
+                after = original_cleaned[a1 : a1 + context_size]
+                new_part = merged_cleaned[b0:b1]
+
+                if orig_part.isspace() or new_part.isspace():
+                    continue
+
+                differences.append(
+                    f"...{before}[{orig_part}]{after}... → changed to [{new_part}]"
+                )
+            elif opcode == "delete":
+                before = original_cleaned[max(0, a0 - context_size) : a0]
+                deleted_part = original_cleaned[a0:a1]
+                after = original_cleaned[a1 : a1 + context_size]
+
+                if deleted_part.isspace():
+                    continue
+
+                differences.append(f"...{before}[{deleted_part}]{after}... → deleted")
+            elif opcode == "insert":
+                before = merged_cleaned[max(0, b0 - context_size) : b0]
+                inserted_part = merged_cleaned[b0:b1]
+                after = merged_cleaned[b1 : b1 + context_size]
+
+                if inserted_part.isspace():
+                    continue
+
+                differences.append(
+                    f"Wrongly inserted [{inserted_part}] between '...{before}' and '{after}...'"
+                )
+
+        if differences:
+            error_msg = f"Content modified (similarity: {similarity_ratio:.1%}):\n"
+            error_msg += "\n".join(f"- {diff}" for diff in differences)
+            error_msg += (
+                "\nKeep original text unchanged, only insert <br> between words."
+            )
+            return False, error_msg
+
+    violations = []
+    for i, segment in enumerate(split_result, 1):
+        word_count = count_words(segment)
+        max_allowed = max_word_count_cjk if text_is_cjk else max_word_count_english
+        if word_count > max_allowed:
+            segment_preview = (
+                segment[:40] + "..." if len(segment) > 40 else segment
+            )
+            violations.append(
+                f"Segment {i} '{segment_preview}': {word_count} "
+                f"{'chars' if text_is_cjk else 'words'} > {max_allowed} limit"
+            )
+
+    if violations:
+        error_msg = "Length violations:\n" + "\n".join(f"- {v}" for v in violations)
+        error_msg += (
+            "\n\nSplit these long segments further with <br>, then output the COMPLETE "
+            "text with ALL segments (not just the fixed ones)."
+        )
+        return False, error_msg
+
+    return True, ""
 
 
 class SubtitleSplitter:
@@ -456,7 +550,7 @@ class SubtitleSplitter:
         )
 
         # 检查缓存
-        cache_key = f"{len(system_prompt)}_{user_prompt}"
+        cache_key = f"agent_v1_{len(system_prompt)}_{user_prompt}"
         param = {
             "temperature": self.temperature,
             "split_type": self.split_type,
@@ -469,43 +563,43 @@ class SubtitleSplitter:
             )
             if cached_result:
                 try:
-                    logger.info(f"使用缓存数据进行分段，文本长度: {count_words(txt)}")
                     sentences = json.loads(cached_result)
-                    return self._merge_segments_based_on_sentences(segments, sentences)
-                except json.JSONDecodeError as e:
+                    if isinstance(sentences, list):
+                        is_valid, error_message = _validate_split_result(
+                            original_text=txt,
+                            split_result=sentences,
+                            max_word_count_cjk=self.max_word_count_cjk,
+                            max_word_count_english=self.max_word_count_english,
+                        )
+                        if is_valid:
+                            logger.info(
+                                f"使用缓存数据进行分段，文本长度: {count_words(txt)}"
+                            )
+                            return self._merge_segments_based_on_sentences(
+                                segments, sentences
+                            )
+                        logger.warning(
+                            f"缓存断句结果未通过校验，忽略缓存: {error_message}"
+                        )
+                    else:
+                        logger.warning("缓存断句结果格式错误，忽略缓存")
+                except (TypeError, json.JSONDecodeError) as e:
                     logger.warning(f"缓存数据解析失败: {str(e)}")
 
-        # 调用API
+        # 调用API（带校验反馈循环）
         logger.info(f"开始调用API进行分段，文本长度: {count_words(txt)}")
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-            temperature=self.temperature,
-            timeout=self.timeout,
-        )
-        log_llm_response(response)
-
-        # 处理响应结果
-        result = response.choices[0].message.content
-        if result is None:
-            raise ValueError("API返回的内容为空")
-
-        result = result.replace("\n", "")  # 清理多余换行符
-        sentences = [
-            segment.strip() for segment in result.split("<br>") if segment.strip()
-        ]
-
-        # 验证结果
-        if not sentences:
-            raise ValueError("API返回的分段结果为空")
+        sentences = self._split_with_agent_loop(txt, system_prompt, user_prompt)
 
         logger.info(f"API返回结果，句子数量: {len(sentences)}")
 
-        # 缓存结果
-        if self.use_cache:
+        # 仅缓存通过校验的结果
+        is_valid, _ = _validate_split_result(
+            original_text=txt,
+            split_result=sentences,
+            max_word_count_cjk=self.max_word_count_cjk,
+            max_word_count_english=self.max_word_count_english,
+        )
+        if self.use_cache and is_valid:
             try:
                 self.cache_manager.set_llm_result(
                     prompt=cache_key,
@@ -518,6 +612,69 @@ class SubtitleSplitter:
 
         # 合并分段
         return self._merge_segments_based_on_sentences(segments, sentences)
+
+    def _split_with_agent_loop(
+        self,
+        text: str,
+        system_prompt: str,
+        user_prompt: str,
+    ) -> List[str]:
+        """使用agent loop断句：LLM → 验证 → 反馈 → 重试（最多MAX_SPLIT_STEPS次）"""
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+
+        last_result: Optional[List[str]] = None
+
+        for step in range(MAX_SPLIT_STEPS):
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,  # type: ignore
+                temperature=self.temperature,
+                timeout=self.timeout,
+            )
+            log_llm_response(response)
+
+            result_text = response.choices[0].message.content
+            if result_text is None:
+                raise ValueError("API返回的内容为空")
+
+            result_text_cleaned = re.sub(r"\n+", "", result_text)
+            split_result = [
+                segment.strip()
+                for segment in result_text_cleaned.split("<br>")
+                if segment.strip()
+            ]
+            last_result = split_result
+
+            is_valid, error_message = _validate_split_result(
+                original_text=text,
+                split_result=split_result,
+                max_word_count_cjk=self.max_word_count_cjk,
+                max_word_count_english=self.max_word_count_english,
+            )
+            if is_valid:
+                return split_result
+
+            logger.warning(
+                f"断句验证失败，开始反馈循环 (第{step + 1}次尝试): {error_message}"
+            )
+            messages.append({"role": "assistant", "content": result_text})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"Error: {error_message}\n"
+                        "Fix the errors above and output the COMPLETE corrected text "
+                        "with <br> tags (include ALL segments, not just the fixed ones), "
+                        "no explanation."
+                    ),
+                }
+            )
+
+        logger.warning(f"断句达到最大尝试次数({MAX_SPLIT_STEPS})，返回最后一次结果")
+        return last_result if last_result else [text]
 
     def _process_by_rules(self, segments: List[ASRDataSeg]) -> List[ASRDataSeg]:
         """

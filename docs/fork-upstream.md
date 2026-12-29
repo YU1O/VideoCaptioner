@@ -165,13 +165,13 @@
 - `9a2136b`（剪映接口版本，本地 `ff57f0c`）、`6eefa6d` UI 部分（本地 `8564b2a`）、`d0d8c66`（多音轨/音频处理，本地 `025bd0b` 等）、`62e9840`（ASR/视频信息适配）、`1f54b70`（缓存能力，本地已有 `CacheManager` 等价实现，不引入新 diskcache 架构）
 - `779e3ca`（Whisper API 连接测试）、`b528cac`（模型配置/平台适配）、`c9c3aa2`/`d12e18c`（视频质量 CRF/预设，本地 `83e6b7e`）、`2995dcb`（音频流信息，本地已有）、`617ef6d`（aria2c 配置，本地已有）、`9900001`（语言检测/分段基础，本地 `split.py` 已有）、`86c3834`（RTX 50 `float16` 等，本地 `6576c0b` 已有；其余日志微调不搬）
 - `eed4773`（FasterWhisper 幻觉过滤，本地 `6576c0b`）、`7356a39`（ASS 上下顺序，本地 `81d2305`）、`220de04`（ModelScope 进度回调，本地已有）、`82d16c4`（多线程下载，本地已有 aria2 实现）、`b6e6a5a`（语言自动检测能力，本地 `025bd0b`）、`05bf420`（删除行/文件夹拖入，本地 `ab4e32d`）、`b38da06`/`76dd080`（选中行重译与进度，本地 `025bd0b`）
-- `a4a3485`（配置默认 batch_size/thread_num 本地已是 10/10）、`06f3de4`（`handle_long_path` 幂等，本地已具备）、`a3d3dbd`（本地 ASS 过滤路径已单引号且没有对应预览渲染器）、`e5cd6ef`（platform_utils 本地已是 logger；其余是本地不存在的 optimize/split_by_llm agent 结构）
+- `a4a3485`（配置默认 batch_size/thread_num 本地已是 10/10）、`06f3de4`（`handle_long_path` 幂等，本地已具备）、`a3d3dbd`（本地 ASS 过滤路径已单引号且没有对应预览渲染器）、`e5cd6ef`（platform_utils 本地已是 logger；agent 日志文案随本轮 agent loop 移植）
 
 #### 暂不移植（跳过原因）
 
-- 架构重构 / 新子系统（旧 `app\` 结构不兼容，收益大且风险高）：`857d9d2`、`2293c17`、`c19e6f0`、`2a945fb`、`9e6843f`、`339646d`、`0a0708a`、`a52f2ed`、`ae338c6`、`b36b056`、`0da91eb`、`059d696`、`ec63863`、`ce65e3b`、`292a9c1`、`905a9cf`、`e8611b1`、`2eecfa4`、`17118d9`、`13d2327`、`4147ff8`、`618433d`、`00a6dfe`、`fdab06b`、`b1a276e`、`9623468`（`721a3c2` 的限流与缓存过期思路已按本地存储结构适配，见下文补充记录）
+- 架构重构 / 新子系统（旧 `app\` 结构不兼容，收益大且风险高）：`857d9d2`（其中 optimize、split、translate 三处 LLM 校验反馈循环已单独拆出移植，见下文）、`2293c17`、`c19e6f0`、`2a945fb`、`9e6843f`、`339646d`、`0a0708a`、`a52f2ed`、`ae338c6`、`b36b056`、`0da91eb`、`059d696`、`ec63863`、`ce65e3b`、`292a9c1`、`905a9cf`、`e8611b1`、`2eecfa4`、`17118d9`、`13d2327`、`4147ff8`、`618433d`、`00a6dfe`、`fdab06b`、`b1a276e`、`9623468`（`721a3c2` 的限流与缓存过期思路已按本地存储结构适配，见下文补充记录）
 - 依赖/发布/CI/文档/测试/清理：`adc10ef`、`f7cc478`、`2225e99`、`8fe4c65`、`d455e86`、`2b9244d`、`e6ec39b`、`65782c6`、`c626075`、`e3922f9`、`273b57b`、`cc72fe0`、`c507870`、`85bc07e`、`7d8329d`、`aec3e39`、`8dc18f1`、`ab0e8f5`、`3e688f3`、`153cd14`、`afd7cc4`、`160ded0`、`b815b32`、`5607b30`、`e47a860`、`472baad`、`bc60f29`、`f332d9e`、`d753521`、`8b1a347`、`4ad3604`、`b38a361`、`d88cac0`、`a8c126b`、`30332de`、`62805a2`、`825e758`、`575d602`
-- 可选项/主观改动或不适用于本地：`3227f29`（resource 英文翻译，资源目录暂不同步）、`b58d878`（删除 `needs_remove_punctuation`，本地仍在使用）、`74c9b52`（新版 optimize/split_by_llm agent 流程，本地无此结构）、`e5cd6ef`（同上，日志文案）、`11a6463`（macOS whisper GPU 路径）、`a4a3485` 中的 `subtitle_thread` 注释保存（本地保留当前保存行为）
+- 可选项/主观改动或不适用于本地：`3227f29`（resource 英文翻译，资源目录暂不同步）、`b58d878`（删除 `needs_remove_punctuation`，本地仍在使用）、`11a6463`（macOS whisper GPU 路径）、`a4a3485` 中的 `subtitle_thread` 注释保存（本地保留当前保存行为）
 - 本地已有对应实现：`fc95c50`、`676c879`、`a61bfde` 的 LLM 请求日志界面、HTTPX 请求日志钩子、任务上下文与翻译提示词已在 `025bd0b`/`024be00` 落地；本轮核对 `standard.md`/`reflect.md` 与上游一致，并清理 `single.md` 行尾空格
 
 #### 筛选结论
@@ -187,6 +187,19 @@
 - 设置页“保存配置”组新增“启用缓存”开关（对应 `Cache/CacheEnabled`，默认开启），全局控制 ASR、LLM 和翻译缓存；`main.py` 启动时同步开关状态，关闭后所有 `CacheManager` 读写和 ASR 缓存都绕过。
 - 修复 `app/view/subtitle_style_interface.py` 中 ASS 样式字符串 `\q1` 的 `SyntaxWarning`（改为 `\\q1`）。
 - LLM 请求日志界面、日志上下文和翻译提示词已在 `025bd0b`/`024be00` 落地，本轮复核并补齐 `SINGLE_TRANSLATE_PROMPT` 行尾空格清理。
+
+### 2026-12-29 补充：LLM Agent Loop 校验反馈回迁与二次审计
+
+- 纠正此前对 `74c9b52`/`e5cd6ef` 的判断：这两项只是调整新版 agent loop 的参数/日志，真正的校验反馈循环来自重构提交 `857d9d2`（后续 `596234e`、`2eecfa4` 又有调整）。本轮已将其单独拆出，适配本地 `app/` 结构：
+  - `app\core\subtitle_processor\optimize.py`：`SubtitleOptimizer.agent_loop()`，最多 3 步；校验返回 JSON 的 key 完整性、反射结构；按字数和 `SequenceMatcher` 相似度（≤10 词阈值 0.3，其余 0.7）拦截过度改写，失败时把原回复和具体错误追加回对话重试；缓存带 `agent_v1_` 前缀且命中/写回前都会校验，只缓存通过校验的结果。
+  - `app\core\subtitle_processor\split.py`（界面实际使用的断句路径）：`_split_with_agent_loop()`，最多 2 步；校验断句与原文相似度 ≥0.96、每段字数/词数不超限，失败后追加错误反馈要求输出完整带 `<br>` 文本；缓存同样校验并跳过无效结果。同步更新旧的 `split_by_llm.py` 备用实现。
+  - `app\core\subtitle_processor\translate.py`（`OpenAITranslator`）：`_agent_loop()`，最多 3 步；校验翻译 JSON 为 dict、key 与原文完全匹配、反思模式必须含 `native_translation` 字段，失败反馈重试；校验缓存，最终失败仍保留单条翻译降级。
+  - 新增 `tests\test_llm_agent_loop.py` 覆盖 key 缺失/多余、过度改写、断句改字/超长、翻译反思结构、最大步数、无效缓存忽略等 15 个用例。
+- 二次只读审计 `df59289..95842ec` 中之前归为“跳过/可选”的提交，目前仍未改动、可按需确认的小候选：
+  - `8b1a347`：设置页可编辑下拉框加入包含匹配的搜索自动完成（`app\components\EditComboBoxSettingCard.py`，约 17 行，本地可直接适配）。
+  - `fdab06b`：字幕任务把视频文件名注入任务上下文，并把文件名作为 LLM 优化/翻译上下文（`app\thread\subtitle_thread.py`），可让模型理解文件名相关术语；未依赖圆角渲染，可单独拆。
+  - `2eecfa4`：模型列表排序权重补充 `gemini-3`、`doubao`、`qwen` 等（对应本地 `app\core\utils\test_opanai.py` 的权重函数）。
+  - `059d696`：版本检查改用远端新 API 字段并移除旧版远端 `update_code` 执行逻辑；涉及远端接口与公告行为变化，暂不建议直接搬。
 
 ## 选择性回迁上游的工作流
 

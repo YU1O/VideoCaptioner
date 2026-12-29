@@ -1,6 +1,6 @@
 import hashlib
 from string import Template
-from typing import Callable, Dict, Optional, List, Any, Union
+from typing import Callable, Dict, Optional, List, Any, Tuple, Union
 import logging
 from pathlib import Path
 import os
@@ -204,6 +204,8 @@ class BaseTranslator(ABC):
 class OpenAITranslator(BaseTranslator):
     """OpenAI翻译器"""
 
+    MAX_STEPS = 3  # Agent loop最大校验反馈次数
+
     def __init__(
         self,
         thread_num: int = 10,
@@ -269,26 +271,38 @@ class OpenAITranslator(BaseTranslator):
                 "temperature": self.temperature,
                 "prompt_hash": prompt_hash,
             }
-            cache_key = f"{json.dumps(subtitle_chunk, ensure_ascii=False)}"
+            cache_key = f"agent_v1_{json.dumps(subtitle_chunk, ensure_ascii=False)}"
             cache_result = self.cache_manager.get_llm_result(
                 cache_key,
                 self.model,
                 **cache_params,
             )
 
-            result = {}
+            result = None
             if cache_result:
-                result = json.loads(cache_result)
-            else:
-                # 调用API翻译
-                response = self._call_api(
-                    prompt, json.dumps(subtitle_chunk, ensure_ascii=False)
-                )
-                # 解析结果
-                result = json_repair.loads(response.choices[0].message.content)
-                # 检查翻译结果数量是否匹配
-                if len(result) != len(subtitle_chunk):
-                    logger.warning(f"翻译结果数量不匹配，将使用单条翻译模式重试")
+                try:
+                    cached_result = json.loads(cache_result)
+                    if isinstance(cached_result, dict):
+                        is_valid, error_message = self._validate_llm_response(
+                            cached_result, subtitle_chunk
+                        )
+                        if is_valid:
+                            result = cached_result
+                        else:
+                            logger.warning(
+                                f"缓存翻译结果未通过校验，忽略缓存: {error_message}"
+                            )
+                except (TypeError, json.JSONDecodeError) as e:
+                    logger.warning(f"缓存翻译结果解析失败，忽略缓存: {str(e)}")
+
+            if result is None:
+                # 使用agent loop进行翻译，自动验证和修正
+                result = self._agent_loop(prompt, subtitle_chunk)
+                # 校验最终结果，失败时退回单条翻译模式
+                if not isinstance(result, dict) or set(result.keys()) != set(
+                    subtitle_chunk.keys()
+                ):
+                    logger.warning("翻译结果数量或键不匹配，将使用单条翻译模式重试")
                     return self._translate_chunk_single(subtitle_chunk)
                 # 保存到缓存
                 self.cache_manager.set_llm_result(
@@ -304,6 +318,8 @@ class OpenAITranslator(BaseTranslator):
                         v.get("native_translation")
                         or v.get("revised_translation")
                         or v.get("translation", "")
+                        if isinstance(v, dict)
+                        else v
                     )
                     for k, v in result.items()
                 }
@@ -314,6 +330,100 @@ class OpenAITranslator(BaseTranslator):
         except Exception as e:
             logger.error(f"翻译失败：{str(e)}")
             raise RuntimeError(f"OpenAI API调用失败：{str(e)}") from e
+
+    def _agent_loop(
+        self, system_prompt: str, subtitle_dict: Dict[str, str]
+    ) -> Dict[str, str]:
+        """Agent loop翻译字幕块：LLM → 验证 → 反馈 → 重试（最多MAX_STEPS次）"""
+        messages = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": json.dumps(subtitle_dict, ensure_ascii=False)},
+        ]
+        last_response_dict: Any = None
+
+        for step in range(self.MAX_STEPS):
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                temperature=self.temperature,
+                timeout=self.timeout,
+            )
+            log_llm_response(response)
+            result_text = (response.choices[0].message.content or "").strip()
+            response_dict = json_repair.loads(result_text)
+            last_response_dict = response_dict
+
+            is_valid, error_message = self._validate_llm_response(
+                response_dict, subtitle_dict
+            )
+            if is_valid:
+                return response_dict
+
+            logger.warning(
+                f"翻译验证失败，开始反馈循环 (第{step + 1}次尝试): {error_message}"
+            )
+            messages.append({"role": "assistant", "content": result_text})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"Error: {error_message}\n\nFix the errors above and output "
+                        f"ONLY a valid JSON dictionary with ALL {len(subtitle_dict)} keys"
+                    ),
+                }
+            )
+
+        logger.warning(f"翻译达到最大尝试次数({self.MAX_STEPS})，返回最后一次结果")
+        return last_response_dict
+
+    def _validate_llm_response(
+        self, response_dict: Any, subtitle_dict: Dict[str, str]
+    ) -> Tuple[bool, str]:
+        """验证LLM翻译结果（支持普通和反思模式）"""
+        if not isinstance(response_dict, dict):
+            return (
+                False,
+                f"Output must be a dict, got {type(response_dict).__name__}. "
+                "Use format: {'0': 'text', '1': 'text'}",
+            )
+
+        expected_keys = set(subtitle_dict.keys())
+        actual_keys = set(response_dict.keys())
+
+        def sort_keys(keys):
+            return sorted(keys, key=lambda x: int(x) if str(x).isdigit() else x)
+
+        if expected_keys != actual_keys:
+            missing = expected_keys - actual_keys
+            extra = actual_keys - expected_keys
+            error_parts = []
+            if missing:
+                error_parts.append(
+                    f"Missing keys {sort_keys(missing)} - you must translate these items"
+                )
+            if extra:
+                error_parts.append(
+                    f"Extra keys {sort_keys(extra)} - these keys are not in input, remove them"
+                )
+            return False, "; ".join(error_parts)
+
+        if self.is_reflect:
+            for key, value in response_dict.items():
+                if not isinstance(value, dict):
+                    return (
+                        False,
+                        f"Key '{key}': value must be a dict with 'native_translation' field. "
+                        f"Got {type(value).__name__}.",
+                    )
+                if "native_translation" not in value:
+                    available_keys = list(value.keys())
+                    return (
+                        False,
+                        f"Key '{key}': missing 'native_translation' field. "
+                        f"Found keys: {available_keys}. Must include 'native_translation'.",
+                    )
+
+        return True, ""
 
     def _translate_chunk_single(self, subtitle_chunk: Dict[str, str]) -> Dict[str, str]:
         """单条翻译模式"""

@@ -1,9 +1,11 @@
+import difflib
 import json
 import logging
 import os
+import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Union
+from typing import Callable, Dict, List, Optional, Tuple, Union
 
 import retry
 from openai import OpenAI
@@ -19,9 +21,12 @@ from app.core.llm.base_url import normalize_base_url
 from app.core.utils import json_repair
 from app.core.subtitle_processor.alignment import SubtitleAligner
 from app.core.subtitle_processor.prompt import OPTIMIZER_PROMPT
+from app.core.subtitle_processor.split import count_words
 from app.core.utils.logger import setup_logger
 
 logger = setup_logger("subtitle_optimizer")
+
+MAX_STEPS = 3  # Agent loop最大校验反馈次数
 
 
 class SubtitleOptimizer:
@@ -149,83 +154,210 @@ class SubtitleOptimizer:
         logger.info(
             f"[+]正在优化字幕：{next(iter(subtitle_chunk))} - {next(reversed(subtitle_chunk))}"
         )
-        user_prompt = f"Correct the following subtitles. Keep the original language, do not translate:\n<input_subtitle>{str(subtitle_chunk)}</input_subtitle>"
-        if self.custom_prompt:
-            user_prompt += (
-                f"\nReference content:\n<prompt>{self.custom_prompt}</prompt>"
-            )
+        user_prompt = self._build_user_prompt(subtitle_chunk)
 
         # 检查缓存
         cache_params = {
             "temperature": self.temperature,
             "model": self.model,
         }
-        # 构建缓存key
-        cache_key = f"{len(OPTIMIZER_PROMPT)}_{user_prompt}"
+        # 构建缓存key（带上校验版本，避免复用旧版未校验结果）
+        cache_key = f"agent_v1_{len(OPTIMIZER_PROMPT)}_{user_prompt}"
         cache_result = self.cache_manager.get_llm_result(
             cache_key, self.model, **cache_params
         )
 
         if cache_result:
-            logger.info("使用缓存的优化结果")
-            return json.loads(cache_result)
+            try:
+                cached_dict = json.loads(cache_result)
+                if isinstance(cached_dict, dict):
+                    is_valid, error_message = self._validate_optimization_result(
+                        subtitle_chunk, cached_dict
+                    )
+                    if is_valid:
+                        logger.info("使用缓存的优化结果")
+                        return cached_dict
+                    logger.warning(
+                        f"缓存优化结果未通过校验，忽略缓存: {error_message}"
+                    )
+            except (TypeError, json.JSONDecodeError) as e:
+                logger.warning(f"缓存优化结果解析失败，忽略缓存: {str(e)}")
 
-        # 构建提示词
-        messages = [
-            {"role": "system", "content": OPTIMIZER_PROMPT},
-            {
-                "role": "user",
-                "content": user_prompt,
-            },
-        ]
+        result = self.agent_loop(subtitle_chunk)
 
-        # 调用API优化
-        response = self.client.chat.completions.create(
-            model=self.model,
-            messages=messages,  # type: ignore
-            temperature=self.temperature,
-            timeout=self.timeout,
-        )
-        log_llm_response(response)
-
-        # 解析结果
-        result: Dict[str, str] = json_repair.loads(response.choices[0].message.content)  # type: ignore
-
-        # 修复字幕对齐
-        aligned_result = self._repair_subtitle(subtitle_chunk, result)
-
-        # 保存到缓存
-        self.cache_manager.set_llm_result(
-            cache_key,
-            json.dumps(aligned_result, ensure_ascii=False),
-            self.model,
-            **cache_params,
-        )
+        # 仅缓存通过校验的结果，避免把无效结果写回缓存
+        is_valid, _ = self._validate_optimization_result(subtitle_chunk, result)
+        if is_valid:
+            self.cache_manager.set_llm_result(
+                cache_key,
+                json.dumps(result, ensure_ascii=False),
+                self.model,
+                **cache_params,
+            )
 
         if self.update_callback:
-            self.update_callback(aligned_result)
+            self.update_callback(result)
 
-        return aligned_result
+        return result
+
+    def _build_user_prompt(self, subtitle_chunk: Dict[str, str]) -> str:
+        """构建优化请求的用户提示词"""
+        user_prompt = (
+            "Correct the following subtitles. Keep the original language, do not translate:\n"
+            f"<input_subtitle>{str(subtitle_chunk)}</input_subtitle>"
+        )
+        if self.custom_prompt:
+            user_prompt += (
+                f"\nReference content:\n<prompt>{self.custom_prompt}</prompt>"
+            )
+        return user_prompt
+
+    def agent_loop(self, subtitle_chunk: Dict[str, str]) -> Dict[str, str]:
+        """使用agent loop优化字幕：LLM → 验证 → 反馈 → 重试（最多MAX_STEPS次）"""
+        user_prompt = self._build_user_prompt(subtitle_chunk)
+        messages = [
+            {"role": "system", "content": OPTIMIZER_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ]
+
+        last_result: Optional[Dict[str, str]] = None
+
+        for step in range(MAX_STEPS):
+            response = self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,  # type: ignore
+                temperature=self.temperature,
+                timeout=self.timeout,
+            )
+            log_llm_response(response)
+
+            result_text = response.choices[0].message.content
+            if not result_text:
+                raise ValueError("LLM返回内容为空")
+
+            parsed_result = json_repair.loads(result_text)
+            if not isinstance(parsed_result, dict):
+                raise ValueError(
+                    f"LLM返回结果类型错误，期望dict，实际{type(parsed_result)}"
+                )
+
+            result_dict: Dict[str, str] = parsed_result
+            last_result = result_dict
+
+            is_valid, error_message = self._validate_optimization_result(
+                subtitle_chunk, result_dict
+            )
+            if is_valid:
+                return self._repair_subtitle(subtitle_chunk, result_dict)
+
+            logger.warning(
+                f"优化验证失败，开始反馈循环 (第{step + 1}次尝试): {error_message}"
+            )
+            messages.append({"role": "assistant", "content": result_text})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": (
+                        f"Validation failed: {error_message}\n"
+                        f"Please fix the errors and output ONLY a valid JSON dictionary."
+                    ),
+                }
+            )
+
+        logger.warning(f"优化达到最大尝试次数({MAX_STEPS})，返回最后一次结果")
+        return (
+            self._repair_subtitle(subtitle_chunk, last_result)
+            if last_result
+            else subtitle_chunk
+        )
+
+    @staticmethod
+    def _validate_optimization_result(
+        original_chunk: Dict[str, str], optimized_chunk: Dict[str, str]
+    ) -> Tuple[bool, str]:
+        """验证优化结果：键完整且逐条文本改动幅度不过大"""
+        expected_keys = set(original_chunk.keys())
+        actual_keys = set(optimized_chunk.keys())
+
+        if expected_keys != actual_keys:
+            missing = expected_keys - actual_keys
+            extra = actual_keys - expected_keys
+
+            error_parts = []
+            if missing:
+                error_parts.append(f"Missing keys: {sorted(missing)}")
+            if extra:
+                error_parts.append(f"Extra keys: {sorted(extra)}")
+
+            error_msg = (
+                "\n".join(error_parts)
+                + f"\nRequired keys: {sorted(expected_keys)}\n"
+                f"Please return the COMPLETE optimized dictionary with ALL {len(expected_keys)} keys."
+            )
+            return False, error_msg
+
+        excessive_changes = []
+        for key in expected_keys:
+            original_text = original_chunk[key]
+            optimized_text = optimized_chunk[key]
+            if not isinstance(optimized_text, str):
+                return False, (
+                    f"Key '{key}': optimized text must be a string, "
+                    f"got {type(optimized_text).__name__}. "
+                    "Please return ONLY a valid JSON dictionary of strings."
+                )
+
+            original_cleaned = re.sub(r"\s+", " ", original_text).strip()
+            optimized_cleaned = re.sub(r"\s+", " ", optimized_text).strip()
+
+            matcher = difflib.SequenceMatcher(None, original_cleaned, optimized_cleaned)
+            similarity = matcher.ratio()
+            similarity_threshold = 0.3 if count_words(original_text) <= 10 else 0.7
+
+            if similarity < similarity_threshold:
+                excessive_changes.append(
+                    f"Key '{key}': similarity {similarity:.1%} < {similarity_threshold:.0%}. "
+                    f"Original: '{original_text}' → Optimized: '{optimized_text}' "
+                )
+
+        if excessive_changes:
+            error_msg = ";\n".join(excessive_changes)
+            error_msg += (
+                "\n\nYour optimizations changed the text too much. "
+                "Keep high similarity (≥70% for normal text) by making MINIMAL changes: "
+                "only fix recognition errors and improve clarity, "
+                "but preserve the original wording, length and structure as much as possible."
+            )
+            return False, error_msg
+
+        return True, ""
 
     @staticmethod
     def _repair_subtitle(
         original: Dict[str, str], optimized: Dict[str, str]
     ) -> Dict[str, str]:
         """修复字幕对齐问题"""
-        aligner = SubtitleAligner()
-        original_list = list(original.values())
-        optimized_list = list(optimized.values())
+        try:
+            aligner = SubtitleAligner()
+            original_list = list(original.values())
+            optimized_list = list(optimized.values())
 
-        aligned_source, aligned_target = aligner.align_texts(
-            original_list, optimized_list
-        )
+            aligned_source, aligned_target = aligner.align_texts(
+                original_list, optimized_list
+            )
 
-        if len(aligned_source) != len(aligned_target):
-            raise ValueError("对齐后字幕长度不一致")
+            if len(aligned_source) != len(aligned_target):
+                logger.warning("对齐后字幕长度不一致，返回未对齐结果")
+                return optimized
 
-        # 构建对齐后的字典
-        start_id = next(iter(original.keys()))
-        return {str(int(start_id) + i): text for i, text in enumerate(aligned_target)}
+            # 构建对齐后的字典
+            start_id = next(iter(original.keys()))
+            return {
+                str(int(start_id) + i): text for i, text in enumerate(aligned_target)
+            }
+        except Exception as e:
+            logger.error(f"字幕对齐失败，返回未对齐结果: {str(e)}")
+            return optimized
 
     @staticmethod
     def _create_segments(
