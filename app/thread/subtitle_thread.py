@@ -180,7 +180,6 @@ class SubtitleThread(QThread):
                     update_callback=self.callback,
                 )
                 asr_data = optimizer.optimize_subtitle(asr_data)
-                asr_data.remove_punctuation()
                 self.update_all.emit(asr_data.to_json())
 
             # 4. 翻译字幕
@@ -208,7 +207,8 @@ class SubtitleThread(QThread):
                 )
                 asr_data = translator.translate_subtitle(asr_data)
                 # 移除末尾标点符号
-                asr_data.remove_punctuation()
+                if subtitle_config.need_remove_punctuation:
+                    asr_data.remove_punctuation()
                 self.update_all.emit(asr_data.to_json())
                 # 保存翻译结果(单语、双语)
                 if self.task.need_next_task and self.task.video_path:
@@ -361,7 +361,8 @@ class RetranslateThread(QThread):
                 update_callback=self._callback,
             )
             asr_data = translator.translate_subtitle(asr_data)
-            asr_data.remove_punctuation()
+            if config.need_remove_punctuation:
+                asr_data.remove_punctuation()
 
             keys = list(self.selected_data.keys())
             result = {

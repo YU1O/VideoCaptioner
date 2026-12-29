@@ -171,7 +171,7 @@
 
 - 架构重构 / 新子系统（旧 `app\` 结构不兼容，收益大且风险高）：`857d9d2`（其中 optimize、split、translate 三处 LLM 校验反馈循环已单独拆出移植，见下文）、`2293c17`、`c19e6f0`、`2a945fb`、`9e6843f`（模型列表过滤/排序已单独拆出移植，见下文）、`339646d`、`0a0708a`（仅字幕线程中移除旧断句文件清理分支已回迁）、`a52f2ed`、`ae338c6`、`b36b056`、`0da91eb`、`059d696`（版本检查逻辑已适配双字段移植，见下文）、`ec63863`、`ce65e3b`、`292a9c1`、`905a9cf`、`e8611b1`、`2eecfa4`（模型权重与 LLM agent loop 调参已单独移植，样式 UI 仍跳过）、`17118d9`、`13d2327`、`4147ff8`、`618433d`、`00a6dfe`、`fdab06b`（视频文件名上下文已移植，圆角渲染仍跳过）、`b1a276e`、`721a3c2`（限流与缓存过期思路已按本地存储结构适配，见下文补充记录）
 - 依赖/发布/CI/文档/测试/清理：`adc10ef`、`f7cc478`、`2225e99`、`8fe4c65`、`d455e86`、`2b9244d`、`e6ec39b`、`65782c6`、`c626075`、`e3922f9`、`273b57b`、`cc72fe0`、`c507870`、`85bc07e`、`7d8329d`、`aec3e39`、`8dc18f1`、`ab0e8f5`、`3e688f3`、`153cd14`、`afd7cc4`、`160ded0`、`b815b32`、`5607b30`、`e47a860`、`472baad`、`bc60f29`、`f332d9e`、`d753521`、`4ad3604`、`b38a361`、`d88cac0`、`a8c126b`、`30332de`、`62805a2`、`825e758`、`575d602`（`8b1a347` 下拉框搜索已移植）
-- 已复核回迁：`3227f29`、`b58d878`、`e5cd6ef`、`11a6463`、`a4a3485`、`9623468`，详见下文补充记录。
+- 已复核回迁：`3227f29`、`e5cd6ef`、`11a6463`、`a4a3485`、`9623468`，详见下文补充记录；`b58d878` 保留本地标点开关，暂不移植。
 - 本地已有对应实现：`fc95c50`、`676c879`、`a61bfde` 的 LLM 请求日志界面、HTTPX 请求日志钩子、任务上下文与翻译提示词已在 `025bd0b`/`024be00` 落地；本轮核对 `standard.md`/`reflect.md` 与上游一致，并清理 `single.md` 行尾空格
 
 #### 筛选结论
@@ -208,7 +208,7 @@
 ### 2026-12-29 补充：跳过项及配套改动复核
 
 - `3227f29` 英文翻译资源修正：本地 `resource\translations\VideoCaptioner_en_US.ts/.qm` 与 `3227f29^` 完全一致，原样应用该提交，修复损坏的 `已取消批量处理任…` 源字符串及两处 `Transcripe` → `Transcribe`；因同步脚本不包含 `resource\`，安装目录对应文件另行手工同步。
-- `b58d878` 移除标点配置项：按上游最终行为移除 `needs_remove_punctuation` 配置/设置卡/字段，优化后、翻译后和选中行重译后都始终调用 `asr_data.remove_punctuation()`；未复制该提交中误截断的 `LineEditSettingCard.py` import 和无关的“文稿提示”文案改动。
+- `b58d878` 移除标点配置项：经确认保留本地“去除末尾标点符号”开关与 `needs_remove_punctuation` 配置字段，不采用上游“优化/翻译/重译始终去标点”的改动；优化后不额外去标点，翻译和选中行重译仍按开关执行。未复制该提交中误截断的 `LineEditSettingCard.py` import 和无关的“文稿提示”文案改动。
 - `74c9b52`/`e5cd6ef` LLM 优化/断句反馈：主体已在上一轮 agent loop 回迁中覆盖；本轮补齐 `e5cd6ef` 的断句失败警告文案（`split.py` 与备用 `split_by_llm.py`），`platform_utils.py` 本地原本已是 logger，`optimize.py` 无调试 `print(messages)`。
 - `11a6463` macOS WhisperCpp GPU：本地对应 `app\core\bk_asr\whisper_cpp.py`，仅在 `sys.platform != "darwin"` 时追加 `--no-gpu`；Windows 行为不变，macOS 不再强制禁用 GPU。`b6e6a5a` 的 `language or "auto"` 本地已有；`596234e` 的日志级别调整未搬。
 - `a4a3485` + `9623468` + `0a0708a` 断句中间文件清理：`app\thread\subtitle_thread.py` 删除 `output_name`/`split_path` 定义、断句后的 `asr_data.save(save_path=split_path)` 以及遗留的 `【智能断句】` 清理分支，不再生成额外的 `【断句字幕】` 文件；本地原有注释掉的 ASS 保存保留不动。
