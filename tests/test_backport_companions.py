@@ -165,6 +165,25 @@ class SoftSubtitleAndPlatformUtilsTest(unittest.TestCase):
                 )
 
 
+class LocalModelCapabilityTest(unittest.TestCase):
+    def test_local_models_have_explicit_language_capabilities(self):
+        from app.core.entities import (
+            ASR_LANGUAGE_CAPABILITIES,
+            TranscribeLanguageEnum,
+            TranscribeModelEnum,
+        )
+
+        for model in (TranscribeModelEnum.QWEN3_ASR, TranscribeModelEnum.MOSS_ASR):
+            capability = ASR_LANGUAGE_CAPABILITIES[model]
+            self.assertTrue(capability.supports_auto)
+            self.assertIn(
+                TranscribeLanguageEnum.CHINESE, capability.supported_languages
+            )
+            self.assertNotIn(
+                TranscribeLanguageEnum.AUTO, capability.supported_languages
+            )
+
+
 class PlatformModelFilterTest(unittest.TestCase):
     def test_macos_filters_faster_whisper(self):
         from app.core.entities import TranscribeModelEnum

@@ -236,6 +236,7 @@
   - `05bf420`：`app/core/utils/platform_utils.py` 增加 `reveal_in_explorer()`；字幕保存成功后定位文件；日志窗口改用 `reveal_in_explorer()`；字幕、转录、视频合成、字幕样式和模型设置页统一使用 `open_folder()`。
   - `adc10ef`：`platform_utils.py` 补充 `open_file()`、`get_subprocess_kwargs()`；`file_download_thread.py` 改用统一辅助函数；本地自定义 `LocalASRInfoWidget` 的打开目录也改用 `open_folder()`。
 - 新增 3 个回归测试，覆盖软字幕失败抛错、`reveal_in_explorer` Windows 参数和 `get_subprocess_kwargs`。
+- 本地桥接界面适配：`LocalASRInfoWidget.py` 的 `ModelSelectSettingCard` 改用 `SearchableModelComboBox`（`EditableComboBox` + `QCompleter`），Qwen3/MOSS 的模型与对齐模型下拉框支持按名称输入搜索，只有选中有效候选项才写入完整路径，失焦或回车输入无效时恢复当前有效项；`ASR_LANGUAGE_CAPABILITIES` 显式补充 Qwen3-ASR/MOSS-Transcribe 条目，Qwen 源语言说明文案同步为“音视频中说话的语言，默认根据前30秒自动识别”。`8b1a347` 的可编辑下拉框搜索仍只作用于原有两个使用 `EditComboBoxSettingCard` 的模型选择框，不代表全局设置搜索框。
 
 ## 选择性回迁上游的工作流
 
