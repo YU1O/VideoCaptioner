@@ -658,7 +658,7 @@ class SubtitleSplitter:
                 return split_result
 
             logger.warning(
-                f"断句验证失败，开始反馈循环 (第{step + 1}次尝试): {error_message}"
+                f"模型输出错误，断句验证失败，频繁出现建议更换更智能的模型。开始反馈循环 (第{step + 1}次尝试):\n {error_message}\n\n"
             )
             messages.append({"role": "assistant", "content": result_text})
             messages.append(

@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from app.core.bk_asr.whisper_cpp import WhisperCppASR
 from app.core.storage.cache_manager import KeyValueCacheStore
 from app.core.storage.database import DatabaseManager
 from app.core.utils.test_opanai import get_model_weight, get_openai_models
@@ -209,6 +210,26 @@ class SubtitlePromptTest(unittest.TestCase):
         prompt = build_custom_prompt(Path("D:/videos/demo.mp4"), "不要改语气")
         self.assertIn('file named "D:\\videos\\demo.mp4"', prompt.replace("/", "\\"))
         self.assertTrue(prompt.endswith("不要改语气\n"))
+
+
+class WhisperCppPlatformTest(unittest.TestCase):
+    def _build_command(self, platform_name):
+        asr = object.__new__(WhisperCppASR)
+        asr.whisper_cpp_path = "whisper-cli"
+        asr.model_path = "ggml.bin"
+        asr.language = "en"
+        with patch(
+            "app.core.bk_asr.whisper_cpp.sys.platform", platform_name
+        ):
+            return asr._build_command(
+                Path("audio.wav"), Path("output.srt"), is_const_me_version=False
+            )
+
+    def test_darwin_keeps_gpu_enabled(self):
+        self.assertNotIn("--no-gpu", self._build_command("darwin"))
+
+    def test_non_darwin_disables_gpu(self):
+        self.assertIn("--no-gpu", self._build_command("linux"))
 
 
 if __name__ == "__main__":

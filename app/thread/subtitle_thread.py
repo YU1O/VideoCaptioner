@@ -115,14 +115,6 @@ class SubtitleThread(QThread):
                 file_name=task_file.name if task_file else "",
                 stage="split",
             )
-            output_name = (
-                Path(subtitle_path)
-                .stem.replace("【原始字幕】", "")
-                .replace("【下载字幕】", "")
-            )
-            split_path = str(
-                Path(subtitle_path).parent / f"【断句字幕】{output_name}.srt"
-            )
             assert subtitle_path is not None, self.tr("字幕文件路径为空")
 
             subtitle_config = self.task.subtitle_config
@@ -169,7 +161,6 @@ class SubtitleThread(QThread):
                     max_word_count_english=subtitle_config.max_word_count_english,
                 )
                 asr_data = splitter.split_subtitle(asr_data)
-                asr_data.save(save_path=split_path)
                 self.update_all.emit(asr_data.to_json())
 
             # 3. 优化字幕
@@ -189,6 +180,7 @@ class SubtitleThread(QThread):
                     update_callback=self.callback,
                 )
                 asr_data = optimizer.optimize_subtitle(asr_data)
+                asr_data.remove_punctuation()
                 self.update_all.emit(asr_data.to_json())
 
             # 4. 翻译字幕
@@ -216,8 +208,7 @@ class SubtitleThread(QThread):
                 )
                 asr_data = translator.translate_subtitle(asr_data)
                 # 移除末尾标点符号
-                if subtitle_config.need_remove_punctuation:
-                    asr_data.remove_punctuation()
+                asr_data.remove_punctuation()
                 self.update_all.emit(asr_data.to_json())
                 # 保存翻译结果(单语、双语)
                 if self.task.need_next_task and self.task.video_path:
@@ -260,14 +251,6 @@ class SubtitleThread(QThread):
                 #     layout=subtitle_config.subtitle_layout,
                 #     style_str=subtitle_config.subtitle_style,
                 # )
-            else:
-                # 删除断句文件（对于仅字幕任务）
-                split_path = str(
-                    Path(self.task.subtitle_path).parent
-                    / f"【智能断句】{Path(self.task.subtitle_path).stem}.srt"
-                )
-                if os.path.exists(split_path):
-                    os.remove(split_path)
 
             self.progress.emit(100, self.tr("优化完成"))
             logger.info("优化完成")
@@ -378,8 +361,7 @@ class RetranslateThread(QThread):
                 update_callback=self._callback,
             )
             asr_data = translator.translate_subtitle(asr_data)
-            if config.need_remove_punctuation:
-                asr_data.remove_punctuation()
+            asr_data.remove_punctuation()
 
             keys = list(self.selected_data.keys())
             result = {
