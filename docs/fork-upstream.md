@@ -169,14 +169,24 @@
 
 #### 暂不移植（跳过原因）
 
-- 架构重构 / 新子系统（旧 `app\` 结构不兼容，收益大且风险高）：`857d9d2`、`2293c17`、`c19e6f0`、`2a945fb`、`9e6843f`、`339646d`、`0a0708a`、`a52f2ed`、`ae338c6`、`b36b056`、`0da91eb`、`059d696`、`ec63863`、`ce65e3b`、`292a9c1`、`905a9cf`、`e8611b1`、`2eecfa4`、`17118d9`、`721a3c2`、`13d2327`、`4147ff8`、`618433d`、`00a6dfe`、`fdab06b`、`b1a276e`、`9623468`
+- 架构重构 / 新子系统（旧 `app\` 结构不兼容，收益大且风险高）：`857d9d2`、`2293c17`、`c19e6f0`、`2a945fb`、`9e6843f`、`339646d`、`0a0708a`、`a52f2ed`、`ae338c6`、`b36b056`、`0da91eb`、`059d696`、`ec63863`、`ce65e3b`、`292a9c1`、`905a9cf`、`e8611b1`、`2eecfa4`、`17118d9`、`13d2327`、`4147ff8`、`618433d`、`00a6dfe`、`fdab06b`、`b1a276e`、`9623468`（`721a3c2` 的限流与缓存过期思路已按本地存储结构适配，见下文补充记录）
 - 依赖/发布/CI/文档/测试/清理：`adc10ef`、`f7cc478`、`2225e99`、`8fe4c65`、`d455e86`、`2b9244d`、`e6ec39b`、`65782c6`、`c626075`、`e3922f9`、`273b57b`、`cc72fe0`、`c507870`、`85bc07e`、`7d8329d`、`aec3e39`、`8dc18f1`、`ab0e8f5`、`3e688f3`、`153cd14`、`afd7cc4`、`160ded0`、`b815b32`、`5607b30`、`e47a860`、`472baad`、`bc60f29`、`f332d9e`、`d753521`、`8b1a347`、`4ad3604`、`b38a361`、`d88cac0`、`a8c126b`、`30332de`、`62805a2`、`825e758`、`575d602`
-- 可选项/主观改动或不适用于本地：`3227f29`（resource 英文翻译，资源目录暂不同步）、`b58d878`（删除 `needs_remove_punctuation`，本地仍在使用）、`74c9b52`（新版 optimize/split_by_llm agent 流程，本地无此结构）、`e5cd6ef`（同上，日志文案）、`fc95c50`、`676c879`、`a61bfde`（本地已有 LLM 日志基础实现，新增设置项/提示词调优不改变用户现有翻译行为）、`11a6463`（macOS whisper GPU 路径）、`a4a3485` 中的 `subtitle_thread` 注释保存（本地保留当前保存行为）
+- 可选项/主观改动或不适用于本地：`3227f29`（resource 英文翻译，资源目录暂不同步）、`b58d878`（删除 `needs_remove_punctuation`，本地仍在使用）、`74c9b52`（新版 optimize/split_by_llm agent 流程，本地无此结构）、`e5cd6ef`（同上，日志文案）、`11a6463`（macOS whisper GPU 路径）、`a4a3485` 中的 `subtitle_thread` 注释保存（本地保留当前保存行为）
+- 本地已有对应实现：`fc95c50`、`676c879`、`a61bfde` 的 LLM 请求日志界面、HTTPX 请求日志钩子、任务上下文与翻译提示词已在 `025bd0b`/`024be00` 落地；本轮核对 `standard.md`/`reflect.md` 与上游一致，并清理 `single.md` 行尾空格
 
 #### 筛选结论
 
 - 属于当前旧架构、明确是 bugfix 且低风险的改动已在本轮落地：字幕解析/ASS 换行/翻译失败保护、API 配置规范化、子进程输出读取与 whisper-cpp 自动探测、纯音频信息、进度单调、下载文件名长度等。
 - 后续若上游继续更新，优先按“bugfix > 小功能 > 重构”为标准筛选；涉及 `videocaptioner/core` 新路径的提交先对照本地 `app/core` 同名模块手工拆分。
+
+### 2026-12-29 补充：缓存、公共 ASR 限流与警告清理
+
+- `721a3c2`（适配到本地 SQLite `CacheManager`）：公共 ASR（`BcutASR`、`JianYingASR`）增加 12 小时滑动窗口限流，最多 100 次、累计音频时长 360 分钟；新增 `asr_rate_limit_records` 表记录调用时长，失败/超限时在 `BaseASR._check_rate_limit()` 抛出提示。
+- ASR 缓存（`asr_cache`）增加 2 天过期，`get_asr_result` 命中过期记录时删除并返回未命中，`cleanup_old_cache` 同步清理过期 ASR 记录；`set_asr_result` 更新写入时间。
+- 缓存键参数化：`BaseASR._get_key()` 默认包含词级时间戳标志（覆盖 `BcutASR`），`WhisperAPI._get_key()` 增加词级时间戳和 `base_url`；Qwen3/MOSS/FasterWhisper/WhisperCpp 原有参数键保留并核对；同一引擎修改语言、Prompt、VAD、时间戳等参数会重新转录。
+- 设置页“保存配置”组新增“启用缓存”开关（对应 `Cache/CacheEnabled`，默认开启），全局控制 ASR、LLM 和翻译缓存；`main.py` 启动时同步开关状态，关闭后所有 `CacheManager` 读写和 ASR 缓存都绕过。
+- 修复 `app/view/subtitle_style_interface.py` 中 ASS 样式字符串 `\q1` 的 `SyntaxWarning`（改为 `\\q1`）。
+- LLM 请求日志界面、日志上下文和翻译提示词已在 `025bd0b`/`024be00` 落地，本轮复核并补齐 `SINGLE_TRANSLATE_PROMPT` 行尾空格清理。
 
 ## 选择性回迁上游的工作流
 

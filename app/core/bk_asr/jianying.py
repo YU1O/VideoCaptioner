@@ -98,6 +98,7 @@ class JianYingASR(BaseASR):
         return resp_data
 
     def _run(self, callback=None):
+        self._check_rate_limit()
         if callback:
             callback(20, "正在上传...")
         logger.info("正在上传文件...")

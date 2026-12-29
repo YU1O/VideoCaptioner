@@ -72,8 +72,11 @@ class WhisperAPI(BaseASR):
         return segments
 
     def _get_key(self) -> str:
-        """获取缓存键值"""
-        return f"{self.crc32_hex}-{self.model}-{self.language}-{self.prompt}"
+        """获取缓存键值（包含影响识别结果的全部参数）"""
+        return (
+            f"{self.crc32_hex}-"
+            f"{self._get_param_hash([self.model, self.language, self.prompt, self.base_url, int(bool(self.need_word_time_stamp))])}"
+        )
 
     def _submit(self) -> dict:
         """提交音频进行识别"""

@@ -248,7 +248,10 @@ class WhisperCppASR(BaseASR):
                 raise RuntimeError(f"生成 SRT 文件失败: {str(e)}")
 
     def _get_key(self):
-        return f"{self.crc32_hex}-{self.need_word_time_stamp}-{self.model_path}-{self.language}"
+        return (
+            f"{self.crc32_hex}-"
+            f"{self._get_param_hash([self.need_word_time_stamp, self.model_path, self.language, str(self.whisper_cpp_path)])}"
+        )
 
     def get_audio_duration(self, filepath: str) -> int:
         try:

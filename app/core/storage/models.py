@@ -1,5 +1,5 @@
 # app/core/storage/models.py
-from sqlalchemy import Column, Integer, String, Text, DateTime, JSON, Index, Date
+from sqlalchemy import Column, Integer, String, Text, DateTime, JSON, Index, Date, Float
 from sqlalchemy.ext.declarative import declarative_base
 from datetime import datetime, date
 from .constants import TranslatorType, OperationType
@@ -21,6 +21,21 @@ class ASRCache(Base):
 
     __table_args__ = (
         Index("idx_asr_cache_unique", "crc32_hex", "asr_type", unique=True),
+    )
+
+
+class ASRRateLimitRecord(Base):
+    """公共 ASR 服务限流记录（滑动时间窗口）"""
+
+    __tablename__ = "asr_rate_limit_records"
+
+    id = Column(Integer, primary_key=True)
+    service_name = Column(String(50), nullable=False, index=True)
+    audio_duration = Column(Float, nullable=False, default=0.0)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+    __table_args__ = (
+        Index("idx_asr_rate_limit_lookup", "service_name", "created_at"),
     )
 
 

@@ -26,6 +26,7 @@ from app.components.EditComboBoxSettingCard import EditComboBoxSettingCard
 from app.components.LineEditSettingCard import LineEditSettingCard
 from app.config import AUTHOR, FEEDBACK_URL, HELP_URL, RELEASE_URL, VERSION, YEAR
 from app.core.entities import LLMServiceEnum, TranscribeModelEnum, TranslatorServiceEnum
+from app.core.storage.cache_manager import set_cache_enabled
 from app.core.utils.test_opanai import get_openai_models, test_openai
 from app.thread.version_manager_thread import VersionManager
 from app.components.MySettingCard import ComboBoxSettingCard as MyComboBoxSettingCard
@@ -165,6 +166,13 @@ class SettingInterface(ScrollArea):
             cfg.get(cfg.work_dir),
             self.saveGroup,
         )
+        self.cacheEnabledCard = SwitchSettingCard(
+            FIF.HISTORY,
+            self.tr("启用缓存"),
+            self.tr("相同配置下会复用之前的 ASR 和 LLM 结果；关闭缓存后每次重新生成"),
+            cfg.cache_enabled,
+            self.saveGroup,
+        )
 
         # 个性化配置卡片
         self.themeCard = OptionsSettingCard(
@@ -240,6 +248,7 @@ class SettingInterface(ScrollArea):
         self.subtitleGroup.addSettingCard(self.videoQualityCard)
 
         self.saveGroup.addSettingCard(self.savePathCard)
+        self.saveGroup.addSettingCard(self.cacheEnabledCard)
 
         self.personalGroup.addSettingCard(self.themeCard)
         self.personalGroup.addSettingCard(self.themeColorCard)
@@ -565,6 +574,9 @@ class SettingInterface(ScrollArea):
         # 保存路径
         self.savePathCard.clicked.connect(self.__onsavePathCardClicked)
 
+        # 缓存开关
+        self.cacheEnabledCard.checkedChanged.connect(self.__onCacheEnabledChanged)
+
         # 字幕样式修改跳转
         self.subtitleStyleCard.linkButton.clicked.connect(
             lambda: self.window().switchTo(self.window().subtitleStyleInterface)
@@ -612,6 +624,24 @@ class SettingInterface(ScrollArea):
             duration=1500,
             parent=self,
         )
+
+    def __onCacheEnabledChanged(self, is_enabled: bool):
+        """处理缓存开关变化"""
+        set_cache_enabled(is_enabled)
+        if is_enabled:
+            InfoBar.success(
+                title=self.tr("缓存已启用"),
+                content=self.tr("ASR、翻译等操作将优先使用缓存"),
+                duration=2000,
+                parent=self,
+            )
+        else:
+            InfoBar.warning(
+                title=self.tr("缓存已禁用"),
+                content=self.tr("所有操作将重新生成，不使用缓存（建议开启缓存）"),
+                duration=3000,
+                parent=self,
+            )
 
     def __onsavePathCardClicked(self):
         """处理保存路径卡片点击事件"""

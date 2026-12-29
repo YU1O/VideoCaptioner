@@ -66,7 +66,7 @@ class TaskFactory:
         config = TranscribeConfig(
             transcribe_model=cfg.transcribe_model.value,
             transcribe_language=LANGUAGES[cfg.transcribe_language.value.value],
-            use_asr_cache=cfg.use_asr_cache.value,
+            use_asr_cache=cfg.cache_enabled.value,
             need_word_time_stamp=need_word_time_stamp,
             output_format=cfg.transcribe_output_format.value,
             # Whisper Cpp 配置

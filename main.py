@@ -31,8 +31,11 @@ from qfluentwidgets import FluentTranslator
 
 from app.common.config import cfg
 from app.config import RESOURCE_PATH
+from app.core.storage.cache_manager import set_cache_enabled
 from app.core.utils import logger
 from app.view.main_window import MainWindow
+
+set_cache_enabled(cfg.get(cfg.cache_enabled))
 
 logger = logger.setup_logger("VideoCaptioner")
 

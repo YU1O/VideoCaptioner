@@ -2,7 +2,7 @@
 import hashlib
 import json
 import logging
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from typing import Any, Dict, List, Optional, TypeVar, Generic
 from sqlalchemy import and_
 from sqlalchemy.orm import Session
@@ -14,10 +14,25 @@ from .models import (
     TranslationCache,
     UsageStatistics,
     ASRCache,
+    ASRRateLimitRecord,
     DailyServiceUsage,
 )
 
 logger = logging.getLogger(__name__)
+
+ASR_CACHE_MAX_AGE = timedelta(days=2)
+
+# 全局缓存开关（设置页“启用缓存”控制 ASR / LLM / 翻译缓存）
+_cache_enabled = True
+
+
+def set_cache_enabled(enabled: bool) -> None:
+    global _cache_enabled
+    _cache_enabled = bool(enabled)
+
+
+def is_cache_enabled() -> bool:
+    return _cache_enabled
 
 
 class BaseManager:
@@ -68,14 +83,18 @@ class CacheManager(BaseManager):
         super().__init__(DatabaseManager(app_data_path))
 
     def cleanup_old_cache(self) -> None:
-        """清理过期缓存"""
+        """清理过期缓存（ASR 缓存保留 2 天，翻译/LLM 缓存保留 30 天）"""
         cleanup_date = datetime.utcnow() - CACHE_CONFIG["max_age"]
+        asr_cleanup_date = datetime.utcnow() - ASR_CACHE_MAX_AGE
         try:
             with self.db_manager.get_session() as session:
                 for model in [TranslationCache, LLMCache]:
                     session.query(model).filter(
                         model.created_at < cleanup_date
                     ).delete()
+                session.query(ASRCache).filter(
+                    ASRCache.updated_at < asr_cleanup_date
+                ).delete()
                 session.commit()
                 self.logger.info("Cleaned up old cache entries")
         except Exception as e:
@@ -85,6 +104,8 @@ class CacheManager(BaseManager):
         self, text: str, translator_type: str, **params
     ) -> Optional[str]:
         """获取翻译缓存"""
+        if not is_cache_enabled():
+            return None
         if not text:
             raise ValueError("Text cannot be empty")
         self._validate_translator_type(translator_type)
@@ -106,6 +127,8 @@ class CacheManager(BaseManager):
         self, text: str, translated_text: str, translator_type: str, **params
     ):
         """设置翻译缓存"""
+        if not is_cache_enabled():
+            return
         if not text or not translated_text:
             raise ValueError("Text and translated text cannot be empty")
         self._validate_translator_type(translator_type)
@@ -129,6 +152,8 @@ class CacheManager(BaseManager):
 
     def get_llm_result(self, prompt: str, model_name: str, **params) -> Optional[str]:
         """获取LLM结果缓存"""
+        if not is_cache_enabled():
+            return None
         if not prompt or not model_name:
             raise ValueError("Prompt and model name cannot be empty")
 
@@ -147,6 +172,8 @@ class CacheManager(BaseManager):
 
     def set_llm_result(self, prompt: str, result: str, model_name: str, **params):
         """设置LLM结果缓存"""
+        if not is_cache_enabled():
+            return
         if not prompt or not result or not model_name:
             raise ValueError("Prompt, result and model name cannot be empty")
 
@@ -240,7 +267,9 @@ class CacheManager(BaseManager):
             return {}
 
     def get_asr_result(self, crc32_hex: str, asr_type: str) -> Optional[dict]:
-        """获取语音识别缓存结果"""
+        """获取语音识别缓存结果（超过 2 天视为过期并清理）"""
+        if not is_cache_enabled():
+            return None
         if not crc32_hex or not asr_type:
             raise ValueError("CRC32 hex and ASR type cannot be empty")
 
@@ -251,13 +280,26 @@ class CacheManager(BaseManager):
                     .filter_by(crc32_hex=crc32_hex, asr_type=asr_type)
                     .first()
                 )
-                return result.result_data if result else None  # type: ignore
+                if not result:
+                    return None
+
+                last_updated = result.updated_at or result.created_at
+                if (
+                    last_updated is not None
+                    and last_updated < datetime.utcnow() - ASR_CACHE_MAX_AGE
+                ):
+                    session.delete(result)
+                    session.commit()
+                    return None
+                return result.result_data  # type: ignore
         except Exception as e:
             self.logger.error(f"Error getting ASR cache: {str(e)}")
             return None
 
     def set_asr_result(self, crc32_hex: str, asr_type: str, result_data: dict):
         """设置语音识别缓存结果"""
+        if not is_cache_enabled():
+            return
         if not crc32_hex or not asr_type or not result_data:
             raise ValueError("CRC32 hex, ASR type and result data cannot be empty")
 
@@ -285,6 +327,57 @@ class CacheManager(BaseManager):
                 self.logger.info(f"Cached ASR result for {asr_type}")
         except Exception as e:
             self.logger.error(f"Error setting ASR cache: {str(e)}")
+            raise
+
+    def check_and_record_asr_rate_limit(
+        self,
+        service_name: str,
+        audio_duration: float,
+        max_calls: int,
+        max_duration: float,
+        window_seconds: int,
+    ) -> tuple[bool, str]:
+        """检查公共 ASR 滑动窗口限流；通过后记录本次调用时长。"""
+        if not service_name or max_calls <= 0 or max_duration <= 0:
+            raise ValueError("Invalid ASR rate limit parameters")
+        duration = max(0.0, float(audio_duration or 0.0))
+        now = datetime.utcnow()
+        cutoff = now - timedelta(seconds=window_seconds)
+
+        try:
+            with self.db_manager.get_session() as session:
+                records = (
+                    session.query(ASRRateLimitRecord)
+                    .filter(
+                        ASRRateLimitRecord.service_name == service_name,
+                        ASRRateLimitRecord.created_at >= cutoff,
+                    )
+                    .all()
+                )
+                call_count = len(records)
+                total_duration = sum(record.audio_duration or 0.0 for record in records)
+
+                if total_duration + duration > max_duration:
+                    return False, "duration"
+                if call_count >= max_calls:
+                    return False, "calls"
+
+                session.add(
+                    ASRRateLimitRecord(
+                        service_name=service_name,
+                        audio_duration=duration,
+                        created_at=now,
+                    )
+                )
+                # 顺便清理该服务的过期记录，避免表无限增长
+                session.query(ASRRateLimitRecord).filter(
+                    ASRRateLimitRecord.service_name == service_name,
+                    ASRRateLimitRecord.created_at < cutoff,
+                ).delete(synchronize_session=False)
+                session.commit()
+                return True, ""
+        except Exception as e:
+            self.logger.error(f"Error checking ASR rate limit: {str(e)}")
             raise
 
 

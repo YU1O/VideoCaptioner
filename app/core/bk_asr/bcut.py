@@ -145,6 +145,7 @@ class BcutASR(BaseASR):
         return resp["data"]
 
     def _run(self, callback=None, **kwargs):
+        self._check_rate_limit()
         if callback is None:
             callback = lambda x, y: None
 

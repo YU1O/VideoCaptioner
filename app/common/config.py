@@ -153,7 +153,6 @@ class Config(QConfig):
         OptionsValidator(TranscribeOutputFormatEnum),
         EnumSerializer(TranscribeOutputFormatEnum),
     )
-    use_asr_cache = ConfigItem("Transcribe", "UseASRCache", True, BoolValidator())
     transcribe_language = OptionsConfigItem(
         "Transcribe",
         "TranscribeLanguage",
@@ -329,6 +328,9 @@ class Config(QConfig):
 
     # ------------------- 保存配置 -------------------
     work_dir = ConfigItem("Save", "Work_Dir", WORK_PATH, FolderValidator())
+
+    # ------------------- 缓存配置 -------------------
+    cache_enabled = ConfigItem("Cache", "CacheEnabled", True, BoolValidator())
 
     # ------------------- 软件页面配置 -------------------
     micaEnabled = ConfigItem("MainWindow", "MicaEnabled", False, BoolValidator())

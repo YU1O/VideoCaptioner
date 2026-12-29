@@ -1,6 +1,12 @@
 # app/core/storage/__init__.py
-from .cache_manager import CacheManager
-from .models import TranslationCache, LLMCache, UsageStatistics, ASRCache
+from .cache_manager import CacheManager, is_cache_enabled, set_cache_enabled
+from .models import (
+    ASRCache,
+    ASRRateLimitRecord,
+    LLMCache,
+    TranslationCache,
+    UsageStatistics,
+)
 
 __all__ = [
     "CacheManager",
@@ -8,4 +14,7 @@ __all__ = [
     "LLMCache",
     "UsageStatistics",
     "ASRCache",
+    "ASRRateLimitRecord",
+    "is_cache_enabled",
+    "set_cache_enabled",
 ]

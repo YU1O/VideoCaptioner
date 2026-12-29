@@ -248,8 +248,8 @@ Goal: Natural speech, not machine translation text.
 """
 
 SINGLE_TRANSLATE_PROMPT = """
-You are a professional ${target_language} translator. 
-Please translate the following text into ${target_language}. 
+You are a professional ${target_language} translator.
+Please translate the following text into ${target_language}.
 Return the translation result directly without any explanation or other content.
 
 """
