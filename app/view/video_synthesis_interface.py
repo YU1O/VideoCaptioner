@@ -32,6 +32,7 @@ from app.core.entities import (
     VideoQualityEnum,
 )
 from app.core.task_factory import TaskFactory
+from app.core.utils.platform_utils import open_folder
 from app.thread.video_synthesis_thread import VideoSynthesisThread
 
 
@@ -323,6 +324,7 @@ class VideoSynthesisInterface(QWidget):
     def start_video_synthesis(self, need_create_task=True):
         self.synthesize_button.setEnabled(False)
         self.progress_bar.resume()
+        self.progress_bar.reset()
         if need_create_task:
             self.task = self.create_task()
 
@@ -344,6 +346,7 @@ class VideoSynthesisInterface(QWidget):
 
     def on_video_synthesis_finished(self, task):
         self.synthesize_button.setEnabled(True)
+        self.progress_bar.setValue(100)
         self.open_video_folder()
         InfoBar.success(
             self.tr("成功"),
@@ -376,13 +379,7 @@ class VideoSynthesisInterface(QWidget):
                 if file_path.exists()
                 else Path(self.task.video_path).parent
             )
-            # Cross-platform folder opening
-            if sys.platform == "win32":
-                os.startfile(target_dir)
-            elif sys.platform == "darwin":  # macOS
-                subprocess.run(["open", target_dir])
-            else:  # Linux
-                subprocess.run(["xdg-open", target_dir])
+            open_folder(target_dir)
         else:
             InfoBar.warning(
                 self.tr("警告"),

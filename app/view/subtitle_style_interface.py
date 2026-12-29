@@ -29,6 +29,7 @@ from app.components.MySettingCard import (
     SpinBoxSettingCard,
 )
 from app.config import SUBTITLE_STYLE_PATH, ASSETS_PATH
+from app.core.utils.platform_utils import open_folder
 from app.core.utils.subtitle_preview import generate_preview
 
 PERVIEW_TEXTS = {
@@ -444,12 +445,7 @@ class SubtitleStyleInterface(QWidget):
 
     def on_open_style_folder_clicked(self):
         """打开样式文件夹"""
-        if sys.platform == "win32":
-            os.startfile(SUBTITLE_STYLE_PATH)
-        elif sys.platform == "darwin":  # macOS
-            subprocess.run(["open", SUBTITLE_STYLE_PATH])
-        else:  # Linux
-            subprocess.run(["xdg-open", SUBTITLE_STYLE_PATH])
+        open_folder(str(SUBTITLE_STYLE_PATH))
 
     def on_subtitle_layout_changed(self, layout: str):
         cfg.subtitle_layout.value = layout

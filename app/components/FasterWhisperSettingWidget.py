@@ -39,6 +39,7 @@ from app.components.EditComboBoxSettingCard import EditComboBoxSettingCard
 from app.components.LineEditSettingCard import LineEditSettingCard
 from app.components.SpinBoxSettingCard import DoubleSpinBoxSettingCard
 from app.config import BIN_PATH, CACHE_PATH, MODEL_PATH
+from app.core.utils.platform_utils import open_folder
 from app.core.entities import (
     FasterWhisperModelEnum,
     TranscribeLanguageEnum,
@@ -637,24 +638,12 @@ class FasterWhisperDownloadDialog(MessageBoxBase):
     def _open_model_folder(self):
         """打开模型文件夹"""
         if os.path.exists(MODEL_PATH):
-            # 根据操作系统打开文件夹
-            if sys.platform == "win32":
-                os.startfile(MODEL_PATH)
-            elif sys.platform == "darwin":  # macOS
-                subprocess.run(["open", MODEL_PATH])
-            else:  # Linux
-                subprocess.run(["xdg-open", MODEL_PATH])
+            open_folder(str(MODEL_PATH))
 
     def _open_program_folder(self):
         """打开程序文件夹"""
         if os.path.exists(BIN_PATH):
-            # 根据操作系统打开文件夹
-            if sys.platform == "win32":
-                os.startfile(BIN_PATH)
-            elif sys.platform == "darwin":  # macOS
-                subprocess.run(["open", BIN_PATH])
-            else:  # Linux
-                subprocess.run(["xdg-open", BIN_PATH])
+            open_folder(str(BIN_PATH))
 
     def _finish_program_installation(self):
         """完成程序安装"""

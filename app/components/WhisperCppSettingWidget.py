@@ -39,6 +39,7 @@ from qfluentwidgets import (
 )
 
 from app.common.config import cfg
+from app.core.utils.platform_utils import open_folder
 from app.components.EditComboBoxSettingCard import EditComboBoxSettingCard
 from app.components.LineEditSettingCard import LineEditSettingCard
 from app.components.SpinBoxSettingCard import DoubleSpinBoxSettingCard
@@ -521,13 +522,7 @@ class WhisperCppDownloadDialog(MessageBoxBase):
     def _open_model_folder(self):
         """打开模型文件夹"""
         if os.path.exists(MODEL_PATH):
-            # 根据操作系统打开文件夹
-            if sys.platform == "win32":
-                os.startfile(MODEL_PATH)
-            elif sys.platform == "darwin":  # macOS
-                subprocess.run(["open", MODEL_PATH])
-            else:  # Linux
-                subprocess.run(["xdg-open", MODEL_PATH])
+            open_folder(str(MODEL_PATH))
 
 
 class WhisperCppSettingWidget(QWidget):

@@ -1,4 +1,5 @@
 import inspect
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -114,6 +115,54 @@ class TemporarySubtitleFileTest(unittest.TestCase):
                     self.assertTrue(Path(second).is_file())
                 self.assertFalse(Path(second).exists())
             self.assertFalse(Path(first).exists())
+
+
+class SoftSubtitleAndPlatformUtilsTest(unittest.TestCase):
+    def test_soft_subtitle_failure_raises(self):
+        from app.core.utils import video_utils
+
+        with tempfile.TemporaryDirectory() as tmp:
+            input_file = str(Path(tmp) / "input.mp4")
+            subtitle_file = str(Path(tmp) / "subtitle.srt")
+            output_file = str(Path(tmp) / "output.mp4")
+            error = subprocess.CalledProcessError(
+                1, ["ffmpeg"], output="", stderr="ffmpeg failed"
+            )
+            with patch.object(
+                video_utils.subprocess, "run", side_effect=error
+            ) as run_mock:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    video_utils._add_subtitles_with_temp_subtitle(
+                        input_file,
+                        subtitle_file,
+                        output_file,
+                        soft_subtitle=True,
+                    )
+            self.assertTrue(run_mock.call_args.kwargs.get("check"))
+
+    def test_reveal_in_explorer_windows_uses_select(self):
+        import app.core.utils.platform_utils as pu
+
+        with patch.object(pu.platform, "system", return_value="Windows"), patch.object(
+            pu.subprocess, "Popen"
+        ) as popen:
+            pu.reveal_in_explorer(r"C:\tmp\subtitle.srt")
+            args = popen.call_args.args[0]
+            self.assertEqual(args[0], "explorer")
+            self.assertIn("/select,", args)
+            self.assertTrue(args[-1].endswith("subtitle.srt"))
+
+    def test_get_subprocess_kwargs(self):
+        import app.core.utils.platform_utils as pu
+
+        with patch.object(pu.platform, "system", return_value="Linux"):
+            self.assertEqual(pu.get_subprocess_kwargs(), {})
+        with patch.object(pu.platform, "system", return_value="Windows"):
+            kwargs = pu.get_subprocess_kwargs()
+            if hasattr(subprocess, "CREATE_NO_WINDOW"):
+                self.assertEqual(
+                    kwargs.get("creationflags"), subprocess.CREATE_NO_WINDOW
+                )
 
 
 class PlatformModelFilterTest(unittest.TestCase):

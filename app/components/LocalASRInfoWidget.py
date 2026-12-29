@@ -35,6 +35,7 @@ from ..core.entities import (
     TranscribeLanguageEnum,
     TranscribeModelEnum,
 )
+from ..core.utils.platform_utils import open_folder
 from .LineEditSettingCard import LineEditSettingCard
 from .SpinBoxSettingCard import DoubleSpinBoxSettingCard
 
@@ -222,7 +223,7 @@ class ModelSelectSettingCard(SettingCard):
         path = Path(raw).expanduser() if raw else None
         if path and path.is_dir():
             try:
-                os.startfile(str(path))
+                open_folder(str(path))
             except OSError as exc:
                 InfoBar.warning(
                     title=self.tr("无法打开文件夹"),

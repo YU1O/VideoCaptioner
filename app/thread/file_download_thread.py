@@ -8,16 +8,9 @@ from PyQt5.QtCore import QThread, pyqtSignal
 
 from app.config import CACHE_PATH
 from app.core.utils.logger import setup_logger
+from app.core.utils.platform_utils import get_subprocess_kwargs
 
 logger = setup_logger("download_thread")
-
-
-def _subprocess_kwargs() -> dict:
-    """跨平台的 subprocess 参数"""
-    kwargs = {}
-    if hasattr(subprocess, "CREATE_NO_WINDOW"):
-        kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW
-    return kwargs
 
 
 class BaseDownloader(ABC):
@@ -81,7 +74,7 @@ class Aria2Downloader(BaseDownloader):
             "stderr": subprocess.PIPE,
             "universal_newlines": True,
             "encoding": "utf-8",
-            **_subprocess_kwargs(),
+            **get_subprocess_kwargs(),
         }
 
         logger.info(f"使用 aria2c 下载: {self.url}")

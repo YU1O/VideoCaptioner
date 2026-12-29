@@ -47,6 +47,7 @@ from app.core.entities import (
     VideoInfo,
 )
 from app.core.task_factory import TaskFactory
+from app.core.utils.platform_utils import open_folder
 from app.thread.transcript_thread import TranscriptThread
 from app.thread.video_info_thread import VideoInfoThread
 
@@ -240,8 +241,8 @@ class VideoInfoCard(CardWidget):
 
     def on_start_button_clicked(self):
         """开始转录按钮点击事件"""
+        self.progress_ring.setValue(0)
         self.progress_ring.show()
-        self.progress_ring.setValue(100)
         self.start_button.setDisabled(True)
         self.start_transcription()
 
@@ -254,12 +255,7 @@ class VideoInfoCard(CardWidget):
                 if original_subtitle_save_path.exists()
                 else Path(self.task.file_path).parent
             )
-            if sys.platform == "win32":
-                os.startfile(target_dir)
-            elif sys.platform == "darwin":  # macOS
-                subprocess.run(["open", target_dir])
-            else:  # Linux
-                subprocess.run(["xdg-open", target_dir])
+            open_folder(target_dir)
         else:
             InfoBar.warning(
                 self.tr("警告"),
@@ -292,9 +288,11 @@ class VideoInfoCard(CardWidget):
 
     def on_transcript_error(self, error):
         """处理转录错误"""
+        if self.transcription_interface:
+            self.transcription_interface.is_processing = False
         self.start_button.setEnabled(True)
         self.start_button.setText(self.tr("重新转录"))
-        self.start_button.setEnabled(True)
+        self.progress_ring.hide()
         InfoBar.error(
             self.tr("转录失败"),
             self.tr(error),
@@ -306,6 +304,7 @@ class VideoInfoCard(CardWidget):
         """转录完成处理"""
         self.start_button.setEnabled(True)
         self.start_button.setText(self.tr("转录完成"))
+        self.progress_ring.hide()
         self.finished.emit(task)
 
     def reset_ui(self):
@@ -313,6 +312,7 @@ class VideoInfoCard(CardWidget):
         self.start_button.setDisabled(False)
         self.start_button.setText(self.tr("开始转录"))
         self.progress_ring.setValue(0)
+        self.progress_ring.hide()
 
     def set_task(self, task):
         """设置任务并更新UI"""

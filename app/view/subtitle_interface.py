@@ -45,6 +45,7 @@ from app.core.entities import (
 )
 from app.core.task_factory import TaskFactory
 from app.core.utils.get_subtitle_style import get_subtitle_style
+from app.core.utils.platform_utils import open_folder, reveal_in_explorer
 from app.thread.subtitle_thread import RetranslateThread, SubtitleThread
 
 
@@ -438,6 +439,7 @@ class SubtitleInterface(QWidget):
             )
             return
         self.start_button.setEnabled(False)
+        self.progress_bar.resume()
         self.progress_bar.reset()
         self.cancel_button.show()
 
@@ -482,6 +484,7 @@ class SubtitleInterface(QWidget):
     def on_subtitle_optimization_finished(self, video_path, output_path):
         self.start_button.setEnabled(True)
         self.cancel_button.hide()  # 隐藏取消按钮
+        self.progress_bar.setValue(100)
         if self.task.need_next_task:
             self.finished.emit(video_path, output_path)
         InfoBar.success(
@@ -565,6 +568,7 @@ class SubtitleInterface(QWidget):
                 duration=3000,
                 parent=self,
             )
+            reveal_in_explorer(file_path)
         except Exception as e:
             InfoBar.error(
                 self.tr("保存失败"),
@@ -586,12 +590,7 @@ class SubtitleInterface(QWidget):
             if output_path.exists()
             else Path(self.task.subtitle_path).parent
         )
-        if sys.platform == "win32":
-            os.startfile(target_dir)
-        elif sys.platform == "darwin":  # macOS
-            subprocess.run(["open", target_dir])
-        else:  # Linux
-            subprocess.run(["xdg-open", target_dir])
+        open_folder(target_dir)
 
     def load_subtitle_file(self, file_path):
         self.subtitle_path = file_path
@@ -856,6 +855,7 @@ class SubtitleInterface(QWidget):
         self.start_button.setEnabled(False)
         self.cancel_button.hide()
         self.status_label.setText(self.tr("正在重新翻译..."))
+        self.progress_bar.resume()
         self.progress_bar.reset()
 
         file_name = Path(self.subtitle_path).name if self.subtitle_path else ""
@@ -924,6 +924,7 @@ class SubtitleInterface(QWidget):
             self.subtitle_optimization_thread.stop()
             self.start_button.setEnabled(True)
             self.cancel_button.hide()
+            self.progress_bar.resume()  # 恢复正常状态
             self.progress_bar.setValue(0)
             self.status_label.setText(self.tr("已取消校正"))
             InfoBar.warning(

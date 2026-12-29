@@ -163,15 +163,15 @@
 #### 本地已有对应实现或已由早期回迁覆盖
 
 - `9a2136b`（剪映接口版本，本地 `ff57f0c`）、`6eefa6d` UI 部分（本地 `8564b2a`）、`d0d8c66`（多音轨/音频处理，本地 `025bd0b` 等）、`1f54b70`（缓存能力，本地已有 `CacheManager` 等价实现，不引入新 diskcache 架构）
-- `779e3ca`（Whisper API 连接测试）、`c9c3aa2`/`d12e18c`（视频质量 CRF/预设，本地 `83e6b7e`）、`2995dcb`（音频流信息，本地已有）、`617ef6d`（aria2c 配置，本地已有）、`86c3834`（RTX 50 `float16` 等，本地 `6576c0b` 已有；其余日志微调不搬）
-- `eed4773`（FasterWhisper 幻觉过滤，本地 `6576c0b`）、`7356a39`（ASS 上下顺序，本地 `81d2305`）、`220de04`（ModelScope 进度回调，本地已有）、`82d16c4`（多线程下载，本地已有 aria2 实现）、`b6e6a5a`（语言自动检测能力，本地 `025bd0b`）、`05bf420`（删除行/文件夹拖入，本地 `ab4e32d`）、`b38da06`/`76dd080`（选中行重译与进度，本地 `025bd0b`）
+- `779e3ca`（Whisper API 连接测试）、`c9c3aa2`/`d12e18c`（视频质量 CRF/预设，本地 `83e6b7e`）、`2995dcb`（音频流信息，本地已有）、`617ef6d`（aria2c 配置，本地已有）、`86c3834`（RTX 50 `float16` 本地 `6576c0b` 已有，其余软字幕错误处理、进度条状态与 PATH 顺序已在第三次复核补齐）
+- `eed4773`（FasterWhisper 幻觉过滤，本地 `6576c0b`）、`7356a39`（ASS 上下顺序，本地 `81d2305`）、`220de04`（ModelScope 进度回调，本地已有）、`82d16c4`（多线程下载，本地已有 aria2 实现）、`b6e6a5a`（语言自动检测能力，本地 `025bd0b`）、`05bf420`（删除行/文件夹拖入本地 `ab4e32d` 已有；`reveal_in_explorer`、保存后定位文件和统一 `open_folder` 已在第三次复核补齐）、`b38da06`/`76dd080`（选中行重译与进度，本地 `025bd0b`）、`adc10ef`（跨平台兼容性提交，`platform_utils` 已补充 `open_file`/`get_subprocess_kwargs`，窗口与设置页的 `open_folder` 调用已统一）
 - `a4a3485`（配置默认 batch_size/thread_num 本地已是 10/10）、`06f3de4`（`handle_long_path` 幂等，本地已具备）、`a3d3dbd`（本地 ASS 过滤路径已单引号且没有对应预览渲染器）、`e5cd6ef`（platform_utils 本地已是 logger；agent 日志文案随本轮 agent loop 移植）
 - `62e9840`（WhisperAPI 类型保护、字幕临时文件唯一化）、`b528cac`（平台模型过滤）、`9900001`（多语言分词与预处理）已在下方“全量复核漏搬配套”中按最终版本补齐。
 
 #### 暂不移植（跳过原因）
 
 - 架构重构 / 新子系统（旧 `app\` 结构不兼容，收益大且风险高）：`857d9d2`（其中 optimize、split、translate 三处 LLM 校验反馈循环及新版 split/optimize 提示词已在下方“全量复核漏搬配套”补齐）、`2293c17`、`c19e6f0`、`2a945fb`、`9e6843f`（模型列表过滤/排序、优化温度 0.2、去掉断句后短句合并调用已单独拆出移植；本地“语义/句子断句方式”选项按本地功能保留）、`339646d`、`0a0708a`（仅字幕线程中移除旧断句文件清理分支已回迁）、`a52f2ed`、`ae338c6`、`b36b056`、`0da91eb`、`059d696`（版本检查逻辑已适配双字段移植，见下文）、`ec63863`、`ce65e3b`、`292a9c1`、`905a9cf`、`e8611b1`、`2eecfa4`（模型权重与 LLM agent loop 调参已单独移植，样式 UI 仍跳过）、`17118d9`、`13d2327`、`4147ff8`、`618433d`、`00a6dfe`、`fdab06b`（视频文件名上下文已移植，圆角渲染仍跳过）、`b1a276e`、`721a3c2`（限流与缓存过期思路已按本地存储结构适配，见下文补充记录）
-- 依赖/发布/CI/文档/测试/清理：`adc10ef`、`f7cc478`、`2225e99`、`8fe4c65`、`d455e86`、`2b9244d`、`e6ec39b`、`65782c6`、`c626075`、`e3922f9`、`273b57b`、`cc72fe0`、`c507870`、`85bc07e`、`7d8329d`、`aec3e39`、`8dc18f1`、`ab0e8f5`、`3e688f3`、`153cd14`、`afd7cc4`、`160ded0`、`b815b32`、`5607b30`、`e47a860`、`472baad`、`bc60f29`、`f332d9e`、`d753521`、`4ad3604`、`d88cac0`、`a8c126b`、`30332de`、`62805a2`、`575d602`（`8b1a347` 下拉框搜索已移植；`825e758` 的 FasterWhisper `--initial_prompt` 与 `b38a361` 的语言说明已在下方补齐）
+- 依赖/发布/CI/文档/测试/清理：`f7cc478`、`2225e99`、`8fe4c65`、`d455e86`、`2b9244d`、`e6ec39b`、`65782c6`、`c626075`、`e3922f9`、`273b57b`、`cc72fe0`、`c507870`、`85bc07e`、`7d8329d`、`aec3e39`、`8dc18f1`、`ab0e8f5`、`3e688f3`、`153cd14`、`afd7cc4`、`160ded0`、`b815b32`、`5607b30`、`e47a860`、`472baad`、`bc60f29`、`f332d9e`、`d753521`、`4ad3604`、`d88cac0`、`a8c126b`、`30332de`、`62805a2`、`575d602`（`8b1a347` 下拉框搜索已移植；`825e758` 的 FasterWhisper `--initial_prompt` 与 `b38a361` 的语言说明已在下方补齐）
 - 已复核回迁：`3227f29`、`e5cd6ef`、`11a6463`、`a4a3485`、`9623468`，详见下文补充记录；`b58d878` 保留本地标点开关，暂不移植。
 - 本地已有对应实现：`fc95c50`、`676c879`、`a61bfde` 的 LLM 请求日志界面、HTTPX 请求日志钩子、任务上下文与翻译提示词已在 `025bd0b`/`024be00` 落地；本轮核对 `standard.md`/`reflect.md` 与上游一致，并清理 `single.md` 行尾空格
 
@@ -228,6 +228,14 @@
 - `11a6463` macOS WhisperCpp GPU：本地对应 `app\core\bk_asr\whisper_cpp.py`，仅在 `sys.platform != "darwin"` 时追加 `--no-gpu`；Windows 行为不变，macOS 不再强制禁用 GPU。`b6e6a5a` 的 `language or "auto"` 本地已有；`596234e` 的日志级别调整未搬。
 - `a4a3485` + `9623468` + `0a0708a` 断句中间文件清理：`app\thread\subtitle_thread.py` 删除 `output_name`/`split_path` 定义、断句后的 `asr_data.save(save_path=split_path)` 以及遗留的 `【智能断句】` 清理分支，不再生成额外的 `【断句字幕】` 文件；本地原有注释掉的 ASS 保存保留不动。
 - 新增 `WhisperCppPlatformTest` 覆盖 macOS/非 macOS 的 `--no-gpu` 参数判断。
+
+### 2026-12-29 补充：第三次只读复核与遗漏补齐
+
+- 复核确认此前按单个提交判断仍漏掉 `86c3834`、`05bf420` 和 `adc10ef` 的部分配套，现已补齐：
+  - `86c3834`：`app/core/utils/video_utils.py` 软字幕 `subprocess.run` 增加 `check=True` 和 `CalledProcessError` 日志/抛出；`app/view/transcription_interface.py` 转录进度圈开始归零、错误/完成/重置时隐藏，错误时恢复 `is_processing=False`；`app/view/subtitle_interface.py` 优化/重译进度条增加 `resume()`、完成 `setValue(100)`、取消 `resume()`；`app/view/video_synthesis_interface.py` 合成开始 `reset()`、完成 `setValue(100)`；`app/config.py` 调整 `PATH`，使 `resource/bin` 优先于 `Faster-Whisper-XXL`。
+  - `05bf420`：`app/core/utils/platform_utils.py` 增加 `reveal_in_explorer()`；字幕保存成功后定位文件；日志窗口改用 `reveal_in_explorer()`；字幕、转录、视频合成、字幕样式和模型设置页统一使用 `open_folder()`。
+  - `adc10ef`：`platform_utils.py` 补充 `open_file()`、`get_subprocess_kwargs()`；`file_download_thread.py` 改用统一辅助函数；本地自定义 `LocalASRInfoWidget` 的打开目录也改用 `open_folder()`。
+- 新增 3 个回归测试，覆盖软字幕失败抛错、`reveal_in_explorer` Windows 参数和 `get_subprocess_kwargs`。
 
 ## 选择性回迁上游的工作流
 

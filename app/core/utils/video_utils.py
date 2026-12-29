@@ -230,18 +230,30 @@ def _add_subtitles_with_temp_subtitle(
             "-y",
         ]
         logger.info(f"添加软字幕执行命令: {' '.join(cmd)}")
-        result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            creationflags=(
-                subprocess.CREATE_NO_WINDOW
-                if hasattr(subprocess, "CREATE_NO_WINDOW")
-                else 0
-            ),
-        )
+        try:
+            subprocess.run(
+                cmd,
+                capture_output=True,
+                check=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=(
+                    subprocess.CREATE_NO_WINDOW
+                    if hasattr(subprocess, "CREATE_NO_WINDOW")
+                    else 0
+                ),
+            )
+            logger.info("软字幕添加成功")
+        except subprocess.CalledProcessError as e:
+            logger.error("添加软字幕失败")
+            logger.error(f"返回码: {e.returncode}")
+            logger.error(f"命令: {' '.join(e.cmd)}")
+            if e.stdout:
+                logger.error(f"标准输出: {e.stdout}")
+            if e.stderr:
+                logger.error(f"标准错误: {e.stderr}")
+            raise
     else:
         logger.info("使用硬字幕")
         subtitle_file = Path(subtitle_file).as_posix().replace(":", r"\:")

@@ -8,6 +8,7 @@ from PyQt5.QtWidgets import QTextEdit, QVBoxLayout, QWidget, QHBoxLayout
 from qfluentwidgets import Dialog, FluentStyleSheet, TextEdit, isDarkTheme, PushButton
 
 from app.config import LOG_PATH, RESOURCE_PATH
+from app.core.utils.platform_utils import reveal_in_explorer
 
 
 class LogWindow(QWidget):
@@ -157,4 +158,4 @@ class LogWindow(QWidget):
 
     def open_log_folder(self):
         """打开日志文件所在文件夹"""
-        os.startfile(str(LOG_PATH))
+        reveal_in_explorer(str(self.log_path))
