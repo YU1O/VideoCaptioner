@@ -462,6 +462,8 @@ class ASRData:
         Returns:
             ASS格式字幕内容
         """
+        if hasattr(layout, "value"):
+            layout = layout.value
         if not style_str:
             style_str = (
                 "[V4+ Styles]\n"

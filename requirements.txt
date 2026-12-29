@@ -7,3 +7,5 @@ yt_dlp
 modelscope
 psutil
 sqlalchemy
+pillow>=12.0.0
+fonttools>=4.61.1

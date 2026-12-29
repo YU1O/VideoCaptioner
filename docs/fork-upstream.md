@@ -238,6 +238,19 @@
 - 新增 3 个回归测试，覆盖软字幕失败抛错、`reveal_in_explorer` Windows 参数和 `get_subprocess_kwargs`。
 - 本地桥接界面适配：提取共享组件 `app/components/SearchableComboBox.py`（`SearchableComboBox` = `EditableComboBox` + `QCompleter`，`SearchableComboBoxSettingCard` 用于枚举模型卡片）。Qwen3/MOSS 的 `ModelSelectSettingCard` 使用 `SearchableComboBox`，模型与对齐模型下拉框支持按名称输入搜索，只有选中有效候选项才写入完整路径，失焦或回车输入无效时恢复当前有效项；FasterWhisper/WhisperCpp 的模型下拉框改用 `SearchableComboBoxSettingCard`，只允许选择已下载模型且仅写入有效枚举值，并在过滤未下载模型后刷新补全候选；清理 FasterWhisper/WhisperCpp/TranscriptionSettingCard 中未使用的 `EditComboBoxSettingCard` 导入。`ASR_LANGUAGE_CAPABILITIES` 显式补充 Qwen3-ASR/MOSS-Transcribe 条目，Qwen 源语言说明文案同步为“音视频中说话的语言，默认根据前30秒自动识别”。`8b1a347` 的可编辑下拉框搜索仍只作用于原有两个使用 `EditComboBoxSettingCard` 的模型选择框，不代表全局设置搜索框。
 
+### 2026-12-29 补充：字幕样式系统（ASS + 圆角背景）回迁
+
+对照 `upstream/master`（`95842ec`）移植字幕样式子系统，适配本地 `app/` 结构，不引入上游 `videocaptioner/` 整体重构：
+
+- 新增 `app\core\subtitle\`：`style_manager.py`、`styles.py`、`font_utils.py`、`text_utils.py`、`ass_utils.py`、`ass_renderer.py`、`rounded_renderer.py`、`__init__.py`。`style_manager` 统一 JSON 样式读写并兼容旧 `.txt` 预设（当前内置 `.txt`：`default/毕导科普风/番剧可爱风/竖屏`，新预置：`ass-default/ass-anime/ass-vertical/rounded-default`）。
+- `app\core\entities.py` 新增 `SubtitleLayoutEnum`（从 `common/config.py` 移入并保持兼容导出）和 `SubtitleRenderModeEnum`；`ASRData.to_ass()` 接受布局枚举或本地中文字符串。
+- `font_utils.py` 修复 Windows 下 PIL 无法按字体族名直接加载系统字体的问题：增加系统字体扫描缓存 `resolve_font_path()`、常见中文字体别名映射（如微软雅黑/黑体/宋体），并优先以内置字体路径回退，避免旧样式字体导致圆角渲染变成默认点阵字体。
+- `app\config.py` 增加 `FONTS_PATH`；`resource\fonts` 加入 `NotoSansSC-Regular.ttf`（内置后备字体），`resource\subtitle_style` 加入四个 JSON 预设；`requirements.txt` 增加 `pillow>=12.0.0`、`fonttools>=4.61.1`，并已安装到 `C:\Tools\VideoCaptioner\runtime`。
+- 视频合成：`SynthesisConfig` 增加 `use_subtitle_style/render_mode/subtitle_layout/ass_style/rounded_style`；`TaskFactory` 新增 `get_rounded_style()`（优先读取当前选中的圆角 JSON 样式）并在 `create_synthesis_task` 注入样式；`video_utils.add_subtitles_with_style()` 按模式分派 `render_ass_video` / `render_rounded_video`；`VideoSynthesisThread` 仅在启用样式且非软字幕时走新渲染路径，原有软字幕/无样式硬字幕路径保持不变；`VideoSynthesisInterface` 增加“使用样式”开关、“渲染模式”下拉并与软字幕互斥，`signal_bus` 增加对应同步信号。
+- 样式设置页：`app\view\subtitle_style_interface.py` 适配本地 MySettingCard，增加渲染模式切换、圆角背景参数组（字体/字号/背景色含透明度/文字颜色/圆角/内边距/底部边距/行间距/字符间距）、JSON 保存与旧 `.txt` 读取；修改旧 `.txt` 预设时自动迁移保存为 `ass-<name>.json`；预览按模式调用 `render_ass_preview` / `render_preview`；圆角参数同步写入 `rounded_bg_*` 配置。
+- 同步脚本 `scripts\sync-to-installed.ps1` 增加 `resource\subtitle_style` 与 `resource\fonts` 同步，保证安装目录拿到 JSON 预设和字体资源。
+- 新增 `tests\test_subtitle_style.py` 覆盖 JSON/旧 `.txt` 样式加载、样式往返序列化、字体解析、圆角预览生成、布局枚举转 ASS；全量 62 项测试通过，另做短测试视频的 ASS / 圆角背景合成冒烟验证。
+
 ## 选择性回迁上游的工作流
 
 ### 1. 确认工作区干净并更新上游引用

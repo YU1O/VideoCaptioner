@@ -25,6 +25,8 @@ from .local_paths import resolve_moss_asr_home, resolve_qwen3_asr_home
 from ..core.entities import (
     LLMServiceEnum,
     SplitTypeEnum,
+    SubtitleLayoutEnum,
+    SubtitleRenderModeEnum,
     TargetLanguageEnum,
     TranscribeModelEnum,
     TranscribeLanguageEnum,
@@ -44,15 +46,6 @@ class Language(Enum):
     CHINESE_TRADITIONAL = QLocale(QLocale.Chinese, QLocale.HongKong)
     ENGLISH = QLocale(QLocale.English)
     AUTO = QLocale()
-
-
-class SubtitleLayoutEnum(Enum):
-    """字幕布局"""
-
-    TRANSLATE_ON_TOP = "译文在上"
-    ORIGINAL_ON_TOP = "原文在上"
-    ONLY_ORIGINAL = "仅原文"
-    ONLY_TRANSLATE = "仅译文"
 
 
 class LanguageSerializer(ConfigSerializer):
@@ -331,6 +324,7 @@ class Config(QConfig):
 
     # ------------------- 字幕合成配置 -------------------
     soft_subtitle = ConfigItem("Video", "SoftSubtitle", False, BoolValidator())
+    use_subtitle_style = ConfigItem("Video", "UseSubtitleStyle", False, BoolValidator())
     need_video = ConfigItem("Video", "NeedVideo", True, BoolValidator())
     video_quality = OptionsConfigItem(
         "Video",
@@ -344,6 +338,37 @@ class Config(QConfig):
     subtitle_style_name = ConfigItem("SubtitleStyle", "StyleName", "default")
     subtitle_layout = ConfigItem("SubtitleStyle", "Layout", "译文在上")
     subtitle_preview_image = ConfigItem("SubtitleStyle", "PreviewImage", "")
+    subtitle_render_mode = OptionsConfigItem(
+        "SubtitleStyle",
+        "RenderMode",
+        SubtitleRenderModeEnum.ROUNDED_BG,
+        OptionsValidator(SubtitleRenderModeEnum),
+        EnumSerializer(SubtitleRenderModeEnum),
+    )
+    rounded_bg_font_name = ConfigItem("RoundedBgStyle", "FontName", "Noto Sans SC")
+    rounded_bg_font_size = RangeConfigItem(
+        "RoundedBgStyle", "FontSize", 52, RangeValidator(16, 120)
+    )
+    rounded_bg_color = ConfigItem("RoundedBgStyle", "BgColor", "#191919C8")
+    rounded_bg_text_color = ConfigItem("RoundedBgStyle", "TextColor", "#FFFFFF")
+    rounded_bg_corner_radius = RangeConfigItem(
+        "RoundedBgStyle", "CornerRadius", 12, RangeValidator(0, 50)
+    )
+    rounded_bg_padding_h = RangeConfigItem(
+        "RoundedBgStyle", "PaddingH", 28, RangeValidator(4, 100)
+    )
+    rounded_bg_padding_v = RangeConfigItem(
+        "RoundedBgStyle", "PaddingV", 14, RangeValidator(4, 50)
+    )
+    rounded_bg_margin_bottom = RangeConfigItem(
+        "RoundedBgStyle", "MarginBottom", 60, RangeValidator(20, 300)
+    )
+    rounded_bg_line_spacing = RangeConfigItem(
+        "RoundedBgStyle", "LineSpacing", 10, RangeValidator(0, 50)
+    )
+    rounded_bg_letter_spacing = RangeConfigItem(
+        "RoundedBgStyle", "LetterSpacing", 0, RangeValidator(0, 20)
+    )
 
     # ------------------- 保存配置 -------------------
     work_dir = ConfigItem("Save", "Work_Dir", WORK_PATH, FolderValidator())

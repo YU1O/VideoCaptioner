@@ -4,9 +4,10 @@ import logging
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from app.common.config import cfg
+from app.core.bk_asr.asr_data import ASRData
 from app.core.entities import SynthesisTask
 from app.core.utils.logger import setup_logger
-from app.core.utils.video_utils import add_subtitles
+from app.core.utils.video_utils import add_subtitles, add_subtitles_with_style
 
 logger = setup_logger("video_synthesis_thread")
 
@@ -28,8 +29,10 @@ class VideoSynthesisThread(QThread):
             video_file = self.task.video_path
             subtitle_file = self.task.subtitle_path
             output_path = self.task.output_path
-            soft_subtitle = self.task.synthesis_config.soft_subtitle
-            need_video = self.task.synthesis_config.need_video
+            config = self.task.synthesis_config
+            soft_subtitle = config.soft_subtitle
+            need_video = config.need_video
+            use_subtitle_style = config.use_subtitle_style
 
             if not need_video:
                 logger.info(f"不需要合成视频，跳过")
@@ -45,15 +48,30 @@ class VideoSynthesisThread(QThread):
             crf = video_quality.get_crf()
             preset = video_quality.get_preset()
 
-            add_subtitles(
-                video_file,
-                subtitle_file,
-                output_path,
-                crf=crf,
-                preset=preset,
-                soft_subtitle=soft_subtitle,
-                progress_callback=self.progress_callback,
-            )
+            if not soft_subtitle and use_subtitle_style:
+                asr_data = ASRData.from_subtitle_file(subtitle_file)
+                add_subtitles_with_style(
+                    video_path=video_file,
+                    asr_data=asr_data,
+                    output_path=output_path,
+                    render_mode=config.render_mode,
+                    subtitle_layout=config.subtitle_layout,
+                    ass_style=config.ass_style,
+                    rounded_style=config.rounded_style,
+                    crf=crf,
+                    preset=preset,
+                    progress_callback=self.progress_callback,
+                )
+            else:
+                add_subtitles(
+                    video_file,
+                    subtitle_file,
+                    output_path,
+                    crf=crf,
+                    preset=preset,
+                    soft_subtitle=soft_subtitle,
+                    progress_callback=self.progress_callback,
+                )
 
             self.progress.emit(100, self.tr("合成完成"))
             logger.info(f"视频合成完成，保存路径: {output_path}")

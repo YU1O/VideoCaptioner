@@ -26,6 +26,7 @@ from qfluentwidgets import (
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
 from app.core.entities import (
+    SubtitleRenderModeEnum,
     SupportedSubtitleFormats,
     SupportedVideoFormats,
     SynthesisTask,
@@ -141,6 +142,38 @@ class VideoSynthesisInterface(QWidget):
         # 添加分隔符
         self.command_bar.addSeparator()
 
+        # 添加使用样式开关
+        self.use_style_action = Action(
+            FIF.PALETTE,
+            self.tr("使用样式"),
+            triggered=self.on_use_style_action_triggered,
+            checkable=True,
+        )
+        self.use_style_action.setToolTip(self.tr("启用字幕样式渲染"))
+        self.command_bar.addAction(self.use_style_action)
+
+        # 添加分隔符
+        self.command_bar.addSeparator()
+
+        # 添加渲染模式选择下拉按钮
+        self.render_mode_button = TransparentDropDownPushButton(
+            self.tr("渲染模式"), self, FIF.FONT_SIZE
+        )
+        self.render_mode_button.setFixedHeight(34)
+        self.render_mode_button.setMinimumWidth(140)
+        self.render_mode_menu = RoundMenu(parent=self)
+        for mode in SubtitleRenderModeEnum:
+            action = Action(text=mode.value)
+            action.triggered.connect(
+                lambda checked, m=mode.value: self.on_render_mode_changed(m)
+            )
+            self.render_mode_menu.addAction(action)
+        self.render_mode_button.setMenu(self.render_mode_menu)
+        self.command_bar.addWidget(self.render_mode_button)
+
+        # 添加分隔符
+        self.command_bar.addSeparator()
+
         # 添加是否合成视频选项
         self.need_video_action = Action(
             FIF.VIDEO,
@@ -239,22 +272,83 @@ class VideoSynthesisInterface(QWidget):
         signalBus.soft_subtitle_changed.connect(self.on_soft_subtitle_changed)
         signalBus.need_video_changed.connect(self.on_need_video_changed)
         signalBus.video_quality_changed.connect(self.on_video_quality_changed)
+        signalBus.use_subtitle_style_changed.connect(self.on_use_style_changed)
+        signalBus.subtitle_render_mode_changed.connect(
+            self.on_render_mode_changed_external
+        )
 
     def set_value(self):
         """设置初始值"""
         self.soft_subtitle_action.setChecked(cfg.soft_subtitle.value)
         self.need_video_action.setChecked(cfg.need_video.value)
         self.video_quality_button.setText(cfg.video_quality.value.value)
+        self.use_style_action.setChecked(cfg.use_subtitle_style.value)
+        self.render_mode_button.setText(cfg.subtitle_render_mode.value.value)
+        self._update_style_controls_state()
 
     def on_soft_subtitle_changed(self, checked: bool):
         """处理软字幕选项变更"""
         cfg.set(cfg.soft_subtitle, checked)
         self.soft_subtitle_action.setChecked(checked)
+        if checked and self.use_style_action.isChecked():
+            self.use_style_action.setChecked(False)
+            cfg.set(cfg.use_subtitle_style, False)
+            signalBus.use_subtitle_style_changed.emit(False)
+        self._update_style_controls_state()
 
     def on_need_video_changed(self, checked: bool):
         """处理视频合成选项变更"""
         cfg.set(cfg.need_video, checked)
         self.need_video_action.setChecked(checked)
+        self._update_style_controls_state()
+
+    def on_use_style_action_triggered(self, checked: bool):
+        """处理使用样式开关点击"""
+        cfg.set(cfg.use_subtitle_style, checked)
+        signalBus.use_subtitle_style_changed.emit(checked)
+        if checked and self.soft_subtitle_action.isChecked():
+            self.soft_subtitle_action.setChecked(False)
+            cfg.set(cfg.soft_subtitle, False)
+        self._update_style_controls_state()
+        if checked and self.need_video_action.isChecked():
+            InfoBar.info(
+                self.tr("启用字幕样式"),
+                self.tr("将在视频合成时按当前渲染模式和字幕样式烧录字幕"),
+                duration=3000,
+                position=InfoBarPosition.BOTTOM,
+                parent=self,
+            )
+
+    def on_use_style_changed(self, checked: bool):
+        """处理外部使用样式配置变更"""
+        self.use_style_action.setChecked(checked)
+        self._update_style_controls_state()
+
+    def on_render_mode_changed(self, mode_text: str):
+        """处理渲染模式选择"""
+        mode_enum = None
+        for e in SubtitleRenderModeEnum:
+            if e.value == mode_text:
+                mode_enum = e
+                break
+        if mode_enum is None:
+            return
+        cfg.set(cfg.subtitle_render_mode, mode_enum)
+        self.render_mode_button.setText(mode_text)
+        signalBus.subtitle_render_mode_changed.emit(mode_text)
+
+    def on_render_mode_changed_external(self, mode_text: str):
+        """处理外部渲染模式配置变更"""
+        self.render_mode_button.setText(mode_text)
+
+    def _update_style_controls_state(self):
+        """更新字幕样式和渲染模式控件启用状态"""
+        need_video = self.need_video_action.isChecked()
+        use_style = self.use_style_action.isChecked()
+        self.soft_subtitle_action.setEnabled(need_video)
+        self.use_style_action.setEnabled(need_video)
+        self.video_quality_button.setEnabled(need_video)
+        self.render_mode_button.setEnabled(need_video and use_style)
 
     def on_video_quality_action_changed(self, quality_text: str):
         """处理质量选择"""

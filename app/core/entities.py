@@ -161,6 +161,22 @@ class SplitTypeEnum(Enum):
     SENTENCE = "句子分段"
 
 
+class SubtitleLayoutEnum(Enum):
+    """字幕布局"""
+
+    TRANSLATE_ON_TOP = "译文在上"
+    ORIGINAL_ON_TOP = "原文在上"
+    ONLY_ORIGINAL = "仅原文"
+    ONLY_TRANSLATE = "仅译文"
+
+
+class SubtitleRenderModeEnum(Enum):
+    """字幕渲染模式"""
+
+    ASS_STYLE = "ASS 样式"
+    ROUNDED_BG = "圆角背景"
+
+
 class VideoQualityEnum(Enum):
     """视频合成质量"""
 
@@ -714,7 +730,13 @@ class SynthesisConfig:
 
     need_video: bool = True
     soft_subtitle: bool = True
+    use_subtitle_style: bool = False
+    render_mode: SubtitleRenderModeEnum = SubtitleRenderModeEnum.ASS_STYLE
     video_quality: VideoQualityEnum = VideoQualityEnum.MEDIUM
+    subtitle_layout: SubtitleLayoutEnum = SubtitleLayoutEnum.ORIGINAL_ON_TOP
+    # 字幕样式配置
+    ass_style: str = ""
+    rounded_style: Optional[dict] = None
 
 
 @dataclass

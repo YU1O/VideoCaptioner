@@ -3,13 +3,14 @@ from pathlib import Path
 from typing import Optional
 
 from app.common.config import cfg
-from app.config import MODEL_PATH, SUBTITLE_STYLE_PATH
+from app.config import MODEL_PATH
 from app.core.entities import (
     LANGUAGES,
     FullProcessTask,
     LLMServiceEnum,
     SplitTypeEnum,
     SubtitleConfig,
+    SubtitleLayoutEnum,
     SubtitleTask,
     SynthesisConfig,
     SynthesisTask,
@@ -17,6 +18,7 @@ from app.core.entities import (
     TranscribeTask,
     TranscriptAndSubtitleTask,
 )
+from app.core.subtitle.style_manager import load_style
 
 
 class TaskFactory:
@@ -32,10 +34,38 @@ class TaskFactory:
         Returns:
             str: 样式内容字符串，如果样式文件不存在则返回None
         """
-        style_path = SUBTITLE_STYLE_PATH / f"{style_name}.txt"
-        if style_path.exists():
-            return style_path.read_text(encoding="utf-8")
+        style = load_style(style_name, mode="ass")
+        if style is not None:
+            return style.to_ass_string()
         return None
+
+    @staticmethod
+    def get_rounded_style() -> dict:
+        """获取圆角背景样式配置（优先读取当前选中的圆角样式文件）"""
+        style = load_style(cfg.subtitle_style_name.value, mode="rounded")
+        if style is not None:
+            return style.to_rounded_dict()
+        return {
+            "font_name": cfg.rounded_bg_font_name.value,
+            "font_size": cfg.rounded_bg_font_size.value,
+            "bg_color": cfg.rounded_bg_color.value,
+            "text_color": cfg.rounded_bg_text_color.value,
+            "corner_radius": cfg.rounded_bg_corner_radius.value,
+            "padding_h": cfg.rounded_bg_padding_h.value,
+            "padding_v": cfg.rounded_bg_padding_v.value,
+            "margin_bottom": cfg.rounded_bg_margin_bottom.value,
+            "line_spacing": cfg.rounded_bg_line_spacing.value,
+            "letter_spacing": cfg.rounded_bg_letter_spacing.value,
+        }
+
+    @staticmethod
+    def _parse_subtitle_layout(value) -> SubtitleLayoutEnum:
+        if isinstance(value, SubtitleLayoutEnum):
+            return value
+        try:
+            return SubtitleLayoutEnum(value)
+        except ValueError:
+            return SubtitleLayoutEnum.TRANSLATE_ON_TOP
 
     @staticmethod
     def create_transcribe_task(
@@ -253,10 +283,23 @@ class TaskFactory:
                 Path(video_path).parent / f"【卡卡】{Path(video_path).stem}.mp4"
             )
 
+        soft_subtitle = cfg.soft_subtitle.value
+        use_style = bool(cfg.use_subtitle_style.value) and not soft_subtitle
         config = SynthesisConfig(
             need_video=cfg.need_video.value,
-            soft_subtitle=cfg.soft_subtitle.value,
+            soft_subtitle=soft_subtitle,
+            use_subtitle_style=use_style,
+            render_mode=cfg.subtitle_render_mode.value,
             video_quality=cfg.video_quality.value,
+            subtitle_layout=TaskFactory._parse_subtitle_layout(
+                cfg.subtitle_layout.value
+            ),
+            ass_style=(
+                TaskFactory.get_subtitle_style(cfg.subtitle_style_name.value) or ""
+                if use_style
+                else ""
+            ),
+            rounded_style=TaskFactory.get_rounded_style() if use_style else None,
         )
 
         task = SynthesisTask(

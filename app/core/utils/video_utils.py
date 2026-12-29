@@ -139,6 +139,46 @@ def check_cuda_available() -> bool:
         return False
 
 
+def add_subtitles_with_style(
+    video_path: str,
+    asr_data,
+    output_path: str,
+    render_mode,
+    subtitle_layout,
+    ass_style: str = "",
+    rounded_style: Optional[dict] = None,
+    crf: int = 23,
+    preset: str = "medium",
+    progress_callback=None,
+) -> None:
+    """按渲染模式调用 ASS 样式或圆角背景合成。"""
+    from app.core.entities import SubtitleRenderModeEnum
+    from app.core.subtitle import render_ass_video, render_rounded_video
+
+    if render_mode == SubtitleRenderModeEnum.ROUNDED_BG:
+        render_rounded_video(
+            video_path=video_path,
+            asr_data=asr_data,
+            output_path=output_path,
+            rounded_style=rounded_style,
+            layout=subtitle_layout,
+            crf=crf,
+            preset=preset,
+            progress_callback=progress_callback,
+        )
+    else:
+        render_ass_video(
+            video_path=video_path,
+            asr_data=asr_data,
+            output_path=output_path,
+            style_str=ass_style,
+            layout=subtitle_layout,
+            crf=crf,
+            preset=preset,
+            progress_callback=progress_callback,
+        )
+
+
 def add_subtitles(
     input_file: str,
     subtitle_file: str,

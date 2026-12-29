@@ -23,6 +23,7 @@ WORK_PATH = ROOT_PATH.parent / "work-dir"
 BIN_PATH = RESOURCE_PATH / "bin"
 ASSETS_PATH = RESOURCE_PATH / "assets"
 SUBTITLE_STYLE_PATH = RESOURCE_PATH / "subtitle_style"
+FONTS_PATH = RESOURCE_PATH / "fonts"
 
 LOG_PATH = APPDATA_PATH / "logs"
 LLM_LOG_FILE = LOG_PATH / "llm_requests.jsonl"

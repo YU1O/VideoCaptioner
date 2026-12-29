@@ -1,9 +1,9 @@
-import os
-import subprocess
-import sys
+import json
 from pathlib import Path
 from typing import Optional, Tuple
 
+from PIL import ImageFont
+from app.core.subtitle.font_utils import resolve_font_path
 from PyQt5.QtCore import Qt, QThread, pyqtSignal
 from PyQt5.QtGui import QColor, QFontDatabase
 from PyQt5.QtWidgets import QFileDialog, QHBoxLayout, QVBoxLayout, QWidget
@@ -28,9 +28,25 @@ from app.components.MySettingCard import (
     DoubleSpinBoxSettingCard,
     SpinBoxSettingCard,
 )
-from app.config import SUBTITLE_STYLE_PATH, ASSETS_PATH
+from app.config import ASSETS_PATH, SUBTITLE_STYLE_PATH
+from app.core.entities import SubtitleLayoutEnum, SubtitleRenderModeEnum
+from app.core.subtitle import (
+    get_builtin_fonts,
+    render_ass_preview,
+    render_preview,
+)
+from app.core.subtitle.style_manager import (
+    SecondaryStyle,
+    StyleMode,
+    SubtitleStyle,
+    list_styles,
+    load_style,
+)
+from app.core.subtitle.styles import RoundedBgStyle
+from app.core.utils.logger import setup_logger
 from app.core.utils.platform_utils import open_folder
-from app.core.utils.subtitle_preview import generate_preview
+
+logger = setup_logger("subtitle_style_interface")
 
 PERVIEW_TEXTS = {
     "长文本": (
@@ -61,33 +77,45 @@ class PreviewThread(QThread):
 
     def __init__(
         self,
-        style_str: str,
+        render_mode: SubtitleRenderModeEnum,
         preview_text: Tuple[str, Optional[str]],
         bg_path: str,
-        width: int,
-        height: int,
+        width: Optional[int],
+        height: Optional[int],
+        style_str: str = "",
+        rounded_style: Optional[RoundedBgStyle] = None,
     ):
-        """
-        Args:
-            style_str: ASS 样式字符串
-            preview_text: 预览文本元组 (主字幕, 副字幕), 副字幕可选
-        """
         super().__init__()
-        self.style_str = style_str
+        self.render_mode = render_mode
         self.preview_text = preview_text
         self.bg_path = bg_path
         self.width = width
         self.height = height
+        self.style_str = style_str
+        self.rounded_style = rounded_style
 
     def run(self):
-        preview_path = generate_preview(
-            style_str=self.style_str,
-            preview_text=self.preview_text,
-            bg_path=self.bg_path,
-            width=self.width,
-            height=self.height,
-        )
-        self.previewReady.emit(preview_path)
+        try:
+            if self.render_mode == SubtitleRenderModeEnum.ROUNDED_BG:
+                preview_path = render_preview(
+                    primary_text=self.preview_text[0] or "",
+                    secondary_text=self.preview_text[1] or "",
+                    width=self.width,
+                    height=self.height,
+                    style=self.rounded_style or RoundedBgStyle(),
+                    bg_image_path=self.bg_path,
+                )
+            else:
+                preview_path = render_ass_preview(
+                    style_str=self.style_str,
+                    preview_text=self.preview_text,
+                    bg_image_path=self.bg_path,
+                    width=self.width,
+                    height=self.height,
+                )
+            self.previewReady.emit(preview_path)
+        except Exception as e:
+            logger.exception(f"生成字幕样式预览失败: {e}")
 
 
 class SubtitleStyleInterface(QWidget):
@@ -106,10 +134,12 @@ class SubtitleStyleInterface(QWidget):
         self._initLayout()
         self._initStyle()
 
-        # 添加一个标志位来控制是否触发onSettingChanged
+        # 添加一个标志位来控制是否触发 onSettingChanged
         self._loading_style = False
+        self._updating_layout = False
+        self.preview_thread = None
 
-        # 设置初始值,加载样式
+        # 设置初始值，加载样式
         self.__setValues()
 
         # 连接信号
@@ -128,6 +158,9 @@ class SubtitleStyleInterface(QWidget):
         self.layoutGroup = SettingCardGroup(self.tr("字幕排布"), self.settingsWidget)
         self.mainGroup = SettingCardGroup(self.tr("主字幕样式"), self.settingsWidget)
         self.subGroup = SettingCardGroup(self.tr("副字幕样式"), self.settingsWidget)
+        self.roundedGroup = SettingCardGroup(
+            self.tr("圆角背景样式"), self.settingsWidget
+        )
         self.previewGroup = SettingCardGroup(self.tr("预览设置"), self.settingsWidget)
 
     def _initPreviewArea(self):
@@ -179,6 +212,14 @@ class SubtitleStyleInterface(QWidget):
 
     def _initSettingCards(self):
         """初始化所有设置卡片"""
+        # 渲染模式
+        self.renderModeCard = ComboBoxSettingCard(
+            FIF.BRUSH,
+            self.tr("渲染模式"),
+            self.tr("选择 ASS 样式或圆角背景渲染模式"),
+            texts=[mode.value for mode in SubtitleRenderModeEnum],
+        )
+
         # 字幕排布设置
         self.layoutCard = ComboBoxSettingCard(
             FIF.ALIGNMENT,
@@ -201,7 +242,7 @@ class SubtitleStyleInterface(QWidget):
             FIF.FONT,
             self.tr("主字幕字体"),
             self.tr("设置主字幕的字体"),
-            texts=["Arial"],
+            texts=[],
         )
 
         self.mainSizeCard = SpinBoxSettingCard(
@@ -249,7 +290,7 @@ class SubtitleStyleInterface(QWidget):
             FIF.FONT,
             self.tr("副字幕字体"),
             self.tr("设置副字幕的字体"),
-            texts=["Arial"],
+            texts=[],
         )
 
         self.subSizeCard = SpinBoxSettingCard(
@@ -292,6 +333,76 @@ class SubtitleStyleInterface(QWidget):
             decimals=1,
         )
 
+        # 圆角背景样式设置
+        self.roundedFontCard = ComboBoxSettingCard(
+            FIF.FONT,
+            self.tr("圆角字幕字体"),
+            self.tr("设置圆角背景字幕的字体"),
+            texts=[],
+        )
+        self.roundedFontSizeCard = SpinBoxSettingCard(
+            FIF.FONT_SIZE,
+            self.tr("圆角字幕字号"),
+            self.tr("设置圆角背景字幕的大小"),
+            minimum=16,
+            maximum=120,
+        )
+        self.roundedBgColorCard = ColorSettingCard(
+            QColor(25, 25, 25, 200),
+            FIF.PALETTE,
+            self.tr("背景颜色"),
+            self.tr("设置圆角背景的颜色和透明度"),
+            enableAlpha=True,
+        )
+        self.roundedTextColorCard = ColorSettingCard(
+            QColor(255, 255, 255),
+            FIF.PALETTE,
+            self.tr("文字颜色"),
+            self.tr("设置圆角背景字幕的文字颜色"),
+        )
+        self.roundedCornerRadiusCard = SpinBoxSettingCard(
+            FIF.BRUSH,
+            self.tr("圆角半径"),
+            self.tr("设置背景圆角大小"),
+            minimum=0,
+            maximum=50,
+        )
+        self.roundedPaddingHCard = SpinBoxSettingCard(
+            FIF.ALIGNMENT,
+            self.tr("水平内边距"),
+            self.tr("设置背景左右内边距"),
+            minimum=4,
+            maximum=100,
+        )
+        self.roundedPaddingVCard = SpinBoxSettingCard(
+            FIF.ALIGNMENT,
+            self.tr("垂直内边距"),
+            self.tr("设置背景上下内边距"),
+            minimum=4,
+            maximum=50,
+        )
+        self.roundedMarginBottomCard = SpinBoxSettingCard(
+            FIF.ALIGNMENT,
+            self.tr("底部边距"),
+            self.tr("设置字幕距离视频底部的距离"),
+            minimum=20,
+            maximum=300,
+        )
+        self.roundedLineSpacingCard = SpinBoxSettingCard(
+            FIF.ALIGNMENT,
+            self.tr("行间距"),
+            self.tr("设置字幕多行之间的间距"),
+            minimum=0,
+            maximum=50,
+        )
+        self.roundedLetterSpacingCard = SpinBoxSettingCard(
+            FIF.ALIGNMENT,
+            self.tr("字符间距"),
+            self.tr("设置字幕字符之间的间距"),
+            minimum=0,
+            maximum=20,
+        )
+
         # 预览设置
         self.previewTextCard = ComboBoxSettingCard(
             FIF.MESSAGE,
@@ -320,6 +431,7 @@ class SubtitleStyleInterface(QWidget):
     def _initLayout(self):
         """初始化布局"""
         # 添加卡片到组
+        self.layoutGroup.addSettingCard(self.renderModeCard)
         self.layoutGroup.addSettingCard(self.layoutCard)
         self.layoutGroup.addSettingCard(self.verticalSpacingCard)
         self.mainGroup.addSettingCard(self.mainFontCard)
@@ -336,6 +448,17 @@ class SubtitleStyleInterface(QWidget):
         self.subGroup.addSettingCard(self.subOutlineColorCard)
         self.subGroup.addSettingCard(self.subOutlineSizeCard)
 
+        self.roundedGroup.addSettingCard(self.roundedFontCard)
+        self.roundedGroup.addSettingCard(self.roundedFontSizeCard)
+        self.roundedGroup.addSettingCard(self.roundedBgColorCard)
+        self.roundedGroup.addSettingCard(self.roundedTextColorCard)
+        self.roundedGroup.addSettingCard(self.roundedCornerRadiusCard)
+        self.roundedGroup.addSettingCard(self.roundedPaddingHCard)
+        self.roundedGroup.addSettingCard(self.roundedPaddingVCard)
+        self.roundedGroup.addSettingCard(self.roundedMarginBottomCard)
+        self.roundedGroup.addSettingCard(self.roundedLineSpacingCard)
+        self.roundedGroup.addSettingCard(self.roundedLetterSpacingCard)
+
         self.previewGroup.addSettingCard(self.previewTextCard)
         self.previewGroup.addSettingCard(self.orientationCard)
         self.previewGroup.addSettingCard(self.previewImageCard)
@@ -344,6 +467,7 @@ class SubtitleStyleInterface(QWidget):
         self.settingsLayout.addWidget(self.layoutGroup)
         self.settingsLayout.addWidget(self.mainGroup)
         self.settingsLayout.addWidget(self.subGroup)
+        self.settingsLayout.addWidget(self.roundedGroup)
         self.settingsLayout.addWidget(self.previewGroup)
         self.settingsLayout.addStretch(1)
 
@@ -355,7 +479,7 @@ class SubtitleStyleInterface(QWidget):
         """初始化样式"""
         self.settingsWidget.setObjectName("settingsWidget")
         self.setStyleSheet(
-            """        
+            """
             SubtitleStyleInterface, #settingsWidget {
                 background-color: transparent;
             }
@@ -366,48 +490,218 @@ class SubtitleStyleInterface(QWidget):
         """
         )
 
+    def _populate_font_combos(self):
+        """填充内置字体与系统字体"""
+        builtin_fonts = get_builtin_fonts()
+        builtin_names = [f["name"] for f in builtin_fonts]
+
+        font_database = QFontDatabase()
+        system_fonts = [
+            name
+            for name in font_database.families()
+            if not name.startswith(".") and name not in builtin_names
+        ]
+
+        ass_fonts = builtin_names + sorted(system_fonts)
+        rounded_fonts = list(builtin_names)
+        for font_name in sorted(system_fonts):
+            resolved = resolve_font_path(font_name)
+            if not resolved:
+                continue
+            try:
+                ImageFont.truetype(resolved, 12)
+            except (OSError, IOError):
+                continue
+            rounded_fonts.append(font_name)
+
+        for card, fonts in (
+            (self.mainFontCard, ass_fonts),
+            (self.subFontCard, ass_fonts),
+            (self.roundedFontCard, rounded_fonts),
+        ):
+            card.clear()
+            card.addItems(fonts)
+            card.comboBox.setMaxVisibleItems(12)
+
     def __setValues(self):
         """设置初始值"""
-        # 设置字幕排布
-        self.layoutCard.comboBox.setCurrentText(cfg.get(cfg.subtitle_layout))
-        # 设置字幕样式
-        self.styleNameComboBox.comboBox.setCurrentText(cfg.get(cfg.subtitle_style_name))
+        mode = cfg.subtitle_render_mode.value
+        self.renderModeCard.comboBox.setCurrentText(mode.value)
 
-        # 获取系统字体,设置comboBox的选项
-        fontDatabase = QFontDatabase()
-        fontFamilies = fontDatabase.families()
-        self.mainFontCard.addItems(fontFamilies)
-        self.subFontCard.addItems(fontFamilies)
+        layout_value = cfg.subtitle_layout.value
+        if isinstance(layout_value, SubtitleLayoutEnum):
+            layout_value = layout_value.value
+        self.layoutCard.comboBox.setCurrentText(layout_value)
 
-        # 设置字体选项框最大显示数量
-        self.mainFontCard.comboBox.setMaxVisibleItems(12)
-        self.subFontCard.comboBox.setMaxVisibleItems(12)
+        self._populate_font_combos()
+        self._apply_rounded_cfg_to_widgets()
 
-        # 获取样式目录下的所有txt文件名
-        style_files = [f.stem for f in SUBTITLE_STYLE_PATH.glob("*.txt")]
-        if "default" in style_files:
-            style_files.insert(0, style_files.pop(style_files.index("default")))
-        else:
+        # 加载样式列表（根据当前模式）
+        self._refreshStyleList()
+        self._updateModePanels()
+
+    @staticmethod
+    def _set_combo_text(card, text: str):
+        """确保候选项包含该文本后再选中，兼容旧样式中的系统字体名。"""
+        if not text:
+            return
+        if card.comboBox.findText(text) < 0:
+            card.addItem(text)
+        card.setCurrentText(text)
+
+    def _apply_rounded_cfg_to_widgets(self):
+        self._set_combo_text(self.roundedFontCard, cfg.rounded_bg_font_name.value)
+        self.roundedFontSizeCard.spinBox.setValue(cfg.rounded_bg_font_size.value)
+        self.roundedBgColorCard.setColor(
+            self._parse_rgba_hex(cfg.rounded_bg_color.value)
+        )
+        self.roundedTextColorCard.setColor(QColor(cfg.rounded_bg_text_color.value))
+        self.roundedCornerRadiusCard.spinBox.setValue(
+            cfg.rounded_bg_corner_radius.value
+        )
+        self.roundedPaddingHCard.spinBox.setValue(cfg.rounded_bg_padding_h.value)
+        self.roundedPaddingVCard.spinBox.setValue(cfg.rounded_bg_padding_v.value)
+        self.roundedMarginBottomCard.spinBox.setValue(
+            cfg.rounded_bg_margin_bottom.value
+        )
+        self.roundedLineSpacingCard.spinBox.setValue(
+            cfg.rounded_bg_line_spacing.value
+        )
+        self.roundedLetterSpacingCard.spinBox.setValue(
+            cfg.rounded_bg_letter_spacing.value
+        )
+
+    def _sync_rounded_cfg_from_widgets(self):
+        cfg.set(cfg.rounded_bg_font_name, self.roundedFontCard.comboBox.currentText())
+        cfg.set(cfg.rounded_bg_font_size, self.roundedFontSizeCard.spinBox.value())
+        bg_color = self.roundedBgColorCard.colorPicker.color
+        bg_color_hex = (
+            f"#{bg_color.red():02x}{bg_color.green():02x}"
+            f"{bg_color.blue():02x}{bg_color.alpha():02x}"
+        )
+        cfg.set(cfg.rounded_bg_color, bg_color_hex)
+        cfg.set(
+            cfg.rounded_bg_text_color,
+            self.roundedTextColorCard.colorPicker.color.name(),
+        )
+        cfg.set(
+            cfg.rounded_bg_corner_radius,
+            self.roundedCornerRadiusCard.spinBox.value(),
+        )
+        cfg.set(cfg.rounded_bg_padding_h, self.roundedPaddingHCard.spinBox.value())
+        cfg.set(cfg.rounded_bg_padding_v, self.roundedPaddingVCard.spinBox.value())
+        cfg.set(
+            cfg.rounded_bg_margin_bottom,
+            self.roundedMarginBottomCard.spinBox.value(),
+        )
+        cfg.set(
+            cfg.rounded_bg_line_spacing,
+            self.roundedLineSpacingCard.spinBox.value(),
+        )
+        cfg.set(
+            cfg.rounded_bg_letter_spacing,
+            self.roundedLetterSpacingCard.spinBox.value(),
+        )
+
+    def _build_rounded_style(self) -> RoundedBgStyle:
+        bg_color = self.roundedBgColorCard.colorPicker.color
+        bg_color_hex = (
+            f"#{bg_color.red():02x}{bg_color.green():02x}"
+            f"{bg_color.blue():02x}{bg_color.alpha():02x}"
+        )
+        return RoundedBgStyle(
+            font_name=self.roundedFontCard.comboBox.currentText(),
+            font_size=self.roundedFontSizeCard.spinBox.value(),
+            bg_color=bg_color_hex,
+            text_color=self.roundedTextColorCard.colorPicker.color.name(),
+            corner_radius=self.roundedCornerRadiusCard.spinBox.value(),
+            padding_h=self.roundedPaddingHCard.spinBox.value(),
+            padding_v=self.roundedPaddingVCard.spinBox.value(),
+            margin_bottom=self.roundedMarginBottomCard.spinBox.value(),
+            line_spacing=self.roundedLineSpacingCard.spinBox.value(),
+            letter_spacing=self.roundedLetterSpacingCard.spinBox.value(),
+        )
+
+    def _getCurrentRenderMode(self) -> SubtitleRenderModeEnum:
+        return SubtitleRenderModeEnum(self.renderModeCard.comboBox.currentText())
+
+    @staticmethod
+    def _parse_rgba_hex(hex_color: str) -> QColor:
+        """解析 #RRGGBBAA 或 #RRGGBB 颜色"""
+        value = (hex_color or "").lstrip("#")
+        if len(value) == 8:
+            r = int(value[0:2], 16)
+            g = int(value[2:4], 16)
+            b = int(value[4:6], 16)
+            a = int(value[6:8], 16)
+            return QColor(r, g, b, a)
+        if len(value) == 6:
+            return QColor(f"#{value}")
+        return QColor(25, 25, 25, 200)
+
+    def _updateModePanels(self):
+        """根据渲染模式显示或隐藏对应设置组"""
+        is_ass = self._getCurrentRenderMode() == SubtitleRenderModeEnum.ASS_STYLE
+        self.verticalSpacingCard.setVisible(is_ass)
+        self.mainGroup.setVisible(is_ass)
+        self.subGroup.setVisible(is_ass)
+        self.roundedGroup.setVisible(not is_ass)
+
+    def _resolve_style_path(self, style_name: str) -> Path:
+        """解析当前模式下样式对应的文件路径"""
+        mode = self._getCurrentRenderMode()
+        prefix = "rounded-" if mode == SubtitleRenderModeEnum.ROUNDED_BG else "ass-"
+        prefixed = SUBTITLE_STYLE_PATH / f"{prefix}{style_name}.json"
+        if prefixed.exists():
+            return prefixed
+        exact = SUBTITLE_STYLE_PATH / f"{style_name}.json"
+        if exact.exists():
+            return exact
+        if mode == SubtitleRenderModeEnum.ASS_STYLE:
+            legacy = SUBTITLE_STYLE_PATH / f"{style_name}.txt"
+            if legacy.exists():
+                return legacy
+        return prefixed
+
+    def _refreshStyleList(self):
+        """根据当前渲染模式刷新样式列表"""
+        mode = self._getCurrentRenderMode()
+        target_mode = "rounded" if mode == SubtitleRenderModeEnum.ROUNDED_BG else "ass"
+
+        style_files = []
+        for style in list_styles():
+            if style.mode.value != target_mode:
+                continue
+            name = style.name or ""
+            if name and name not in style_files:
+                style_files.append(name)
+
+        if "default" not in style_files:
             style_files.insert(0, "default")
             self.saveStyle("default")
+        else:
+            style_files.insert(0, style_files.pop(style_files.index("default")))
+
+        self.styleNameComboBox.comboBox.blockSignals(True)
+        self.styleNameComboBox.comboBox.clear()
         self.styleNameComboBox.comboBox.addItems(style_files)
 
-        # 加载默认样式
-        subtitle_style_name = cfg.get(cfg.subtitle_style_name)
-        if subtitle_style_name in style_files:
-            self.loadStyle(subtitle_style_name)
-            self.styleNameComboBox.comboBox.setCurrentText(subtitle_style_name)
-        else:
-            self.loadStyle(style_files[0])
-            self.styleNameComboBox.comboBox.setCurrentText(style_files[0])
+        current_name = cfg.get(cfg.subtitle_style_name)
+        if current_name not in style_files:
+            current_name = style_files[0]
+        self.styleNameComboBox.comboBox.setCurrentText(current_name)
+        self.styleNameComboBox.comboBox.blockSignals(False)
+
+        self.loadStyle(current_name)
 
     def connectSignals(self):
         """连接所有设置变更的信号到预览更新函数"""
+        # 渲染模式切换
+        self.renderModeCard.currentTextChanged.connect(self.onRenderModeChanged)
+
         # 字幕排布
-        self.layoutCard.currentTextChanged.connect(self.onSettingChanged)
-        self.layoutCard.currentTextChanged.connect(
-            lambda: cfg.set(cfg.subtitle_layout, self.layoutCard.comboBox.currentText())
-        )
+        self.layoutCard.currentTextChanged.connect(self.onLayoutChanged)
+
         # 垂直间距
         self.verticalSpacingCard.spinBox.valueChanged.connect(self.onSettingChanged)
 
@@ -427,8 +721,34 @@ class SubtitleStyleInterface(QWidget):
         self.subOutlineColorCard.colorChanged.connect(self.onSettingChanged)
         self.subOutlineSizeCard.spinBox.valueChanged.connect(self.onSettingChanged)
 
+        # 圆角背景样式
+        self.roundedFontCard.currentTextChanged.connect(self.onRoundedBgSettingChanged)
+        self.roundedFontSizeCard.spinBox.valueChanged.connect(
+            self.onRoundedBgSettingChanged
+        )
+        self.roundedBgColorCard.colorChanged.connect(self.onRoundedBgSettingChanged)
+        self.roundedTextColorCard.colorChanged.connect(self.onRoundedBgSettingChanged)
+        self.roundedCornerRadiusCard.spinBox.valueChanged.connect(
+            self.onRoundedBgSettingChanged
+        )
+        self.roundedPaddingHCard.spinBox.valueChanged.connect(
+            self.onRoundedBgSettingChanged
+        )
+        self.roundedPaddingVCard.spinBox.valueChanged.connect(
+            self.onRoundedBgSettingChanged
+        )
+        self.roundedMarginBottomCard.spinBox.valueChanged.connect(
+            self.onRoundedBgSettingChanged
+        )
+        self.roundedLineSpacingCard.spinBox.valueChanged.connect(
+            self.onRoundedBgSettingChanged
+        )
+        self.roundedLetterSpacingCard.spinBox.valueChanged.connect(
+            self.onRoundedBgSettingChanged
+        )
+
         # 预览设置
-        self.previewTextCard.currentTextChanged.connect(self.onSettingChanged)
+        self.previewTextCard.currentTextChanged.connect(self.updatePreview)
         self.orientationCard.currentTextChanged.connect(self.onOrientationChanged)
         self.previewImageCard.clicked.connect(self.selectPreviewImage)
 
@@ -437,19 +757,56 @@ class SubtitleStyleInterface(QWidget):
         self.newStyleButton.clicked.connect(self.createNewStyle)
         self.openStyleFolderButton.clicked.connect(self.on_open_style_folder_clicked)
 
-        # 连接字幕排布信号
-        self.layoutCard.comboBox.currentTextChanged.connect(
-            signalBus.subtitle_layout_changed
-        )
+        # 连接字幕排布与渲染模式同步信号
         signalBus.subtitle_layout_changed.connect(self.on_subtitle_layout_changed)
+        signalBus.subtitle_render_mode_changed.connect(
+            self.on_render_mode_changed_external
+        )
 
     def on_open_style_folder_clicked(self):
         """打开样式文件夹"""
         open_folder(str(SUBTITLE_STYLE_PATH))
 
+    def onLayoutChanged(self, layout: str):
+        if self._loading_style or self._updating_layout:
+            return
+        cfg.set(cfg.subtitle_layout, layout)
+        self._updating_layout = True
+        signalBus.subtitle_layout_changed.emit(layout)
+        self._updating_layout = False
+        self.updatePreview()
+
     def on_subtitle_layout_changed(self, layout: str):
-        cfg.subtitle_layout.value = layout
-        self.layoutCard.setCurrentText(layout)
+        if isinstance(layout, SubtitleLayoutEnum):
+            layout = layout.value
+        if (
+            self.layoutCard.comboBox.currentText() == layout
+            or self._updating_layout
+        ):
+            return
+        self.layoutCard.comboBox.blockSignals(True)
+        self.layoutCard.comboBox.setCurrentText(layout)
+        self.layoutCard.comboBox.blockSignals(False)
+        cfg.set(cfg.subtitle_layout, layout)
+        self.updatePreview()
+
+    def onRenderModeChanged(self):
+        if self._loading_style:
+            return
+        mode = self._getCurrentRenderMode()
+        cfg.set(cfg.subtitle_render_mode, mode)
+        self._updateModePanels()
+        self._refreshStyleList()
+        signalBus.subtitle_render_mode_changed.emit(mode.value)
+
+    def on_render_mode_changed_external(self, mode_text: str):
+        if self.renderModeCard.comboBox.currentText() == mode_text:
+            return
+        self.renderModeCard.comboBox.blockSignals(True)
+        self.renderModeCard.comboBox.setCurrentText(mode_text)
+        self.renderModeCard.comboBox.blockSignals(False)
+        self._updateModePanels()
+        self._refreshStyleList()
 
     def onOrientationChanged(self):
         """当预览方向改变时调用"""
@@ -461,18 +818,28 @@ class SubtitleStyleInterface(QWidget):
         self.updatePreview()
 
     def onSettingChanged(self):
-        """当任何设置改变时调用"""
-        # 如果正在加载样式，不触发更新
+        """当 ASS 样式设置改变时调用"""
         if self._loading_style:
             return
 
         self.updatePreview()
-        # 获取当前选择的样式名称
         current_style = self.styleNameComboBox.comboBox.currentText()
         if current_style:
-            self.saveStyle(current_style)  # 自动保存为当前选择的样式
+            self.saveStyle(current_style)
         else:
-            self.saveStyle("default")  # 如果没有选择样式,保存为默认样式
+            self.saveStyle("default")
+
+    def onRoundedBgSettingChanged(self):
+        """当圆角背景样式设置改变时调用"""
+        if self._loading_style:
+            return
+        self._sync_rounded_cfg_from_widgets()
+        self.updatePreview()
+        current_style = self.styleNameComboBox.comboBox.currentText()
+        if current_style:
+            self.saveStyle(current_style)
+        else:
+            self.saveStyle("default")
 
     def selectPreviewImage(self):
         """选择预览背景图片"""
@@ -490,17 +857,10 @@ class SubtitleStyleInterface(QWidget):
         """生成 ASS 样式字符串"""
         style_format = "Format: Name,Fontname,Fontsize,PrimaryColour,SecondaryColour,OutlineColour,BackColour,Bold,Italic,Underline,StrikeOut,ScaleX,ScaleY,Spacing,Angle,BorderStyle,Outline,Shadow,Alignment,MarginL,MarginR,MarginV,Encoding"
 
-        # 从控件获取当前设置
-        # 获取垂直间距
-        vertical_spacing = int(
-            self.verticalSpacingCard.spinBox.value()
-        )  # 转换为ASS单位
+        vertical_spacing = int(self.verticalSpacingCard.spinBox.value())
 
-        # 提取主字幕样式元素
         main_font = self.mainFontCard.comboBox.currentText()
         main_size = self.mainSizeCard.spinBox.value()
-
-        # 获取颜色值并转换为 ASS 格式 (AABBGGRR)
         main_color_hex = self.mainColorCard.colorPicker.color.name()
         main_outline_hex = self.mainOutlineColorCard.colorPicker.color.name()
         main_color = (
@@ -512,11 +872,8 @@ class SubtitleStyleInterface(QWidget):
         main_spacing = self.mainSpacingCard.spinBox.value()
         main_outline_size = self.mainOutlineSizeCard.spinBox.value()
 
-        # 提取副字幕样式元素
         sub_font = self.subFontCard.comboBox.currentText()
         sub_size = self.subSizeCard.spinBox.value()
-
-        # 获取颜色值并转换为 ASS 格式 (AABBGGRR)
         sub_color_hex = self.subColorCard.colorPicker.color.name()
         sub_outline_hex = self.subOutlineColorCard.colorPicker.color.name()
         sub_color = f"&H00{sub_color_hex[5:7]}{sub_color_hex[3:5]}{sub_color_hex[1:3]}"
@@ -526,21 +883,22 @@ class SubtitleStyleInterface(QWidget):
         sub_spacing = self.subSpacingCard.spinBox.value()
         sub_outline_size = self.subOutlineSizeCard.spinBox.value()
 
-        # 生成样式字符串
         main_style = f"Style: Default,{main_font},{main_size},{main_color},&H000000FF,{main_outline_color},&H00000000,-1,0,0,0,100,100,{main_spacing},0,1,{main_outline_size},0,2,10,10,{vertical_spacing},1,\\q1"
         sub_style = f"Style: Secondary,{sub_font},{sub_size},{sub_color},&H000000FF,{sub_outline_color},&H00000000,-1,0,0,0,100,100,{sub_spacing},0,1,{sub_outline_size},0,2,10,10,{vertical_spacing},1,\\q1"
 
         return f"[V4+ Styles]\n{style_format}\n{main_style}\n{sub_style}"
 
+    def _updatePreview(self):
+        """兼容旧接口的内部方法别名"""
+        self.updatePreview()
+
     def updatePreview(self):
         """更新预览图片"""
-        # 生成 ASS 样式字符串
-        style_str = self.generateAssStyles()
+        if not hasattr(self, "_loading_style"):
+            return
 
-        # 获取预览文本
         main_text, sub_text = PERVIEW_TEXTS[self.previewTextCard.comboBox.currentText()]
 
-        # 字幕布局
         layout = self.layoutCard.comboBox.currentText()
         if layout == "译文在上":
             main_text, sub_text = sub_text, main_text
@@ -551,32 +909,40 @@ class SubtitleStyleInterface(QWidget):
         elif layout == "仅原文":
             main_text, sub_text = main_text, None
 
-        # 获取预览方向
         orientation = self.orientationCard.comboBox.currentText()
-        default_preview = DEFAULT_BG_LANDSCAPE if orientation == "横屏" else DEFAULT_BG_PORTRAIT
-        
-        # 检查是否存在用户自定义背景图片
+        default_preview = (
+            DEFAULT_BG_LANDSCAPE if orientation == "横屏" else DEFAULT_BG_PORTRAIT
+        )
+
         user_bg_path = cfg.get(cfg.subtitle_preview_image)
         if user_bg_path and Path(user_bg_path).exists():
             path = user_bg_path
-            # 可以保持默认宽高或获取实际图片宽高
-            width = default_preview["width"]
-            height = default_preview["height"]
         else:
             path = default_preview["path"]
-            width = default_preview["width"]
-            height = default_preview["height"]
 
-        # 创建预览线程
-        self.preview_thread = PreviewThread(
-            style_str=style_str,
-            preview_text=(main_text, sub_text),
-            bg_path=path,
-            width=width,
-            height=height,
-        )
-        self.preview_thread.previewReady.connect(self.onPreviewReady)
-        self.preview_thread.start()
+        mode = self._getCurrentRenderMode()
+        if mode == SubtitleRenderModeEnum.ROUNDED_BG:
+            thread = PreviewThread(
+                render_mode=mode,
+                preview_text=(main_text, sub_text),
+                bg_path=str(path),
+                width=None,
+                height=None,
+                rounded_style=self._build_rounded_style(),
+            )
+        else:
+            thread = PreviewThread(
+                render_mode=mode,
+                preview_text=(main_text, sub_text),
+                bg_path=str(path),
+                width=None,
+                height=None,
+                style_str=self.generateAssStyles(),
+            )
+
+        self.preview_thread = thread
+        thread.previewReady.connect(self.onPreviewReady)
+        thread.start()
 
     def onPreviewReady(self, preview_path):
         """预览图片生成完成的回调"""
@@ -601,88 +967,59 @@ class SubtitleStyleInterface(QWidget):
         super().showEvent(event)
         self.updatePreviewImage()
 
+    def _loadAssStyle(self, style: SubtitleStyle):
+        self._set_combo_text(self.mainFontCard, style.font_name)
+        self.mainSizeCard.spinBox.setValue(style.font_size)
+        self.verticalSpacingCard.spinBox.setValue(style.margin_bottom)
+        self.mainColorCard.setColor(QColor(style.primary_color))
+        self.mainOutlineColorCard.setColor(QColor(style.outline_color))
+        self.mainSpacingCard.spinBox.setValue(style.spacing)
+        self.mainOutlineSizeCard.spinBox.setValue(style.outline_width)
+
+        sec = style.secondary or SecondaryStyle(
+            font_name=style.font_name,
+            font_size=int(style.font_size * 0.7),
+        )
+        self._set_combo_text(self.subFontCard, sec.font_name)
+        self.subSizeCard.spinBox.setValue(sec.font_size)
+        self.subColorCard.setColor(QColor(sec.color))
+        self.subOutlineColorCard.setColor(QColor(sec.outline_color))
+        self.subSpacingCard.spinBox.setValue(sec.spacing)
+        self.subOutlineSizeCard.spinBox.setValue(sec.outline_width)
+
+    def _loadRoundedBgStyle(self, style: SubtitleStyle):
+        data = style.to_rounded_dict()
+        self._set_combo_text(self.roundedFontCard, data["font_name"])
+        self.roundedFontSizeCard.spinBox.setValue(data["font_size"])
+        self.roundedBgColorCard.setColor(self._parse_rgba_hex(data["bg_color"]))
+        self.roundedTextColorCard.setColor(QColor(data["text_color"]))
+        self.roundedCornerRadiusCard.spinBox.setValue(data["corner_radius"])
+        self.roundedPaddingHCard.spinBox.setValue(data["padding_h"])
+        self.roundedPaddingVCard.spinBox.setValue(data["padding_v"])
+        self.roundedMarginBottomCard.spinBox.setValue(data["margin_bottom"])
+        self.roundedLineSpacingCard.spinBox.setValue(data["line_spacing"])
+        self.roundedLetterSpacingCard.spinBox.setValue(data["letter_spacing"])
+
     def loadStyle(self, style_name):
         """加载指定样式"""
-        style_path = SUBTITLE_STYLE_PATH / f"{style_name}.txt"
-
-        if not style_path.exists():
+        if not style_name:
+            return
+        mode = self._getCurrentRenderMode()
+        target_mode = "rounded" if mode == SubtitleRenderModeEnum.ROUNDED_BG else "ass"
+        style = load_style(style_name, mode=target_mode)
+        if style is None:
             return
 
-        # 设置标志位，防止触发onSettingChanged
         self._loading_style = True
-
-        with open(style_path, "r", encoding="utf-8") as f:
-            style_content = f.read()
-
-        # 解析样式内容
-        for line in style_content.split("\n"):
-            if line.startswith("Style: Default"):
-                # 解析主字幕样式
-                parts = line.split(",")
-                self.mainFontCard.setCurrentText(parts[1])
-                self.mainSizeCard.spinBox.setValue(int(parts[2]))
-
-                vertical_spacing = int(parts[21])
-                self.verticalSpacingCard.spinBox.setValue(vertical_spacing)
-
-                # 将 &HAARRGGBB 格式转换为 QColor
-                primary_color = parts[3].strip()
-                if primary_color.startswith("&H"):
-                    # 移除 &H 前缀,转换为 RGB
-                    color_hex = primary_color[2:]
-                    alpha = int(color_hex[0:2], 16)
-                    blue = int(color_hex[2:4], 16)
-                    green = int(color_hex[4:6], 16)
-                    red = int(color_hex[6:8], 16)
-                    self.mainColorCard.setColor(QColor(red, green, blue, alpha))
-
-                outline_color = parts[5].strip()
-                if outline_color.startswith("&H"):
-                    color_hex = outline_color[2:]
-                    alpha = int(color_hex[0:2], 16)
-                    blue = int(color_hex[2:4], 16)
-                    green = int(color_hex[4:6], 16)
-                    red = int(color_hex[6:8], 16)
-                    self.mainOutlineColorCard.setColor(QColor(red, green, blue, alpha))
-
-                self.mainSpacingCard.spinBox.setValue(float(parts[13]))
-                self.mainOutlineSizeCard.spinBox.setValue(float(parts[16]))
-            elif line.startswith("Style: Secondary"):
-                # 解析副字幕样式
-                parts = line.split(",")
-                self.subFontCard.setCurrentText(parts[1])
-                self.subSizeCard.spinBox.setValue(int(parts[2]))
-                # 将 &HAARRGGBB 格式转换为 QColor
-                primary_color = parts[3].strip()
-                if primary_color.startswith("&H"):
-                    color_hex = primary_color[2:]
-                    alpha = int(color_hex[0:2], 16)
-                    blue = int(color_hex[2:4], 16)
-                    green = int(color_hex[4:6], 16)
-                    red = int(color_hex[6:8], 16)
-                    self.subColorCard.setColor(QColor(red, green, blue, alpha))
-
-                outline_color = parts[5].strip()
-                if outline_color.startswith("&H"):
-                    color_hex = outline_color[2:]
-                    alpha = int(color_hex[0:2], 16)
-                    blue = int(color_hex[2:4], 16)
-                    green = int(color_hex[4:6], 16)
-                    red = int(color_hex[6:8], 16)
-                    self.subOutlineColorCard.setColor(QColor(red, green, blue, alpha))
-
-                self.subSpacingCard.spinBox.setValue(float(parts[13]))
-                self.subOutlineSizeCard.spinBox.setValue(float(parts[16]))
-
+        if mode == SubtitleRenderModeEnum.ROUNDED_BG:
+            self._loadRoundedBgStyle(style)
+            self._sync_rounded_cfg_from_widgets()
+        else:
+            self._loadAssStyle(style)
         cfg.set(cfg.subtitle_style_name, style_name)
-
-        # 重置标志位
         self._loading_style = False
 
-        # 手动更新一次预览
         self.updatePreview()
-
-        # 显示加载成功提示
         InfoBar.success(
             title=self.tr("成功"),
             content=self.tr("已加载样式 ") + style_name,
@@ -701,8 +1038,9 @@ class SubtitleStyleInterface(QWidget):
             if not style_name:
                 return
 
-            # 检查是否已存在同名样式
-            if (SUBTITLE_STYLE_PATH / f"{style_name}.txt").exists():
+            mode = self._getCurrentRenderMode()
+            target_mode = "rounded" if mode == SubtitleRenderModeEnum.ROUNDED_BG else "ass"
+            if load_style(style_name, mode=target_mode) is not None:
                 InfoBar.warning(
                     title=self.tr("警告"),
                     content=self.tr("样式 ") + style_name + self.tr(" 已存在"),
@@ -714,14 +1052,10 @@ class SubtitleStyleInterface(QWidget):
                 )
                 return
 
-            # 保存新样式
             self.saveStyle(style_name)
-
-            # 更新样式列表并选中新样式
             self.styleNameComboBox.addItem(style_name)
             self.styleNameComboBox.comboBox.setCurrentText(style_name)
 
-            # 显示创建成功提示
             InfoBar.success(
                 title=self.tr("成功"),
                 content=self.tr("已创建新样式 ") + style_name,
@@ -733,19 +1067,54 @@ class SubtitleStyleInterface(QWidget):
             )
 
     def saveStyle(self, style_name):
-        """保存样式
-        Args:
-            style_name (str): 样式名称
-        """
-        # 确保样式目录存在
+        """保存当前模式下的样式为 JSON 文件"""
         SUBTITLE_STYLE_PATH.mkdir(parents=True, exist_ok=True)
+        mode = self._getCurrentRenderMode()
+        prefix = "rounded-" if mode == SubtitleRenderModeEnum.ROUNDED_BG else "ass-"
+        style_path = SUBTITLE_STYLE_PATH / f"{prefix}{style_name}.json"
 
-        # 生成样式内容并保存
-        style_content = self.generateAssStyles()
-        style_path = SUBTITLE_STYLE_PATH / f"{style_name}.txt"
+        if mode == SubtitleRenderModeEnum.ROUNDED_BG:
+            style = self._build_rounded_style()
+            data = {
+                "name": style_name,
+                "description": "",
+                "mode": "rounded",
+                "font_name": style.font_name,
+                "font_size": style.font_size,
+                "text_color": style.text_color,
+                "bg_color": style.bg_color,
+                "corner_radius": style.corner_radius,
+                "padding_h": style.padding_h,
+                "padding_v": style.padding_v,
+                "margin_bottom": style.margin_bottom,
+                "line_spacing": style.line_spacing,
+                "letter_spacing": style.letter_spacing,
+            }
+        else:
+            style = SubtitleStyle(
+                name=style_name,
+                mode=StyleMode.ASS,
+                font_name=self.mainFontCard.comboBox.currentText(),
+                font_size=self.mainSizeCard.spinBox.value(),
+                primary_color=self.mainColorCard.colorPicker.color.name(),
+                outline_color=self.mainOutlineColorCard.colorPicker.color.name(),
+                outline_width=self.mainOutlineSizeCard.spinBox.value(),
+                bold=True,
+                spacing=self.mainSpacingCard.spinBox.value(),
+                margin_bottom=self.verticalSpacingCard.spinBox.value(),
+                secondary=SecondaryStyle(
+                    font_name=self.subFontCard.comboBox.currentText(),
+                    font_size=self.subSizeCard.spinBox.value(),
+                    color=self.subColorCard.colorPicker.color.name(),
+                    outline_color=self.subOutlineColorCard.colorPicker.color.name(),
+                    outline_width=self.subOutlineSizeCard.spinBox.value(),
+                    spacing=self.subSpacingCard.spinBox.value(),
+                ),
+            )
+            data = style.to_json_dict()
 
         with open(style_path, "w", encoding="utf-8") as f:
-            f.write(style_content)
+            json.dump(data, f, ensure_ascii=False, indent=2)
 
 
 class StyleNameDialog(MessageBoxBase):
@@ -759,11 +1128,9 @@ class StyleNameDialog(MessageBoxBase):
         self.nameLineEdit.setPlaceholderText(self.tr("输入样式名称"))
         self.nameLineEdit.setClearButtonEnabled(True)
 
-        # 添加控件到布局
         self.viewLayout.addWidget(self.titleLabel)
         self.viewLayout.addWidget(self.nameLineEdit)
 
-        # 设置按钮文本
         self.yesButton.setText(self.tr("确定"))
         self.cancelButton.setText(self.tr("取消"))
 

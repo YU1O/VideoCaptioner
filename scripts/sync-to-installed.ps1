@@ -193,6 +193,8 @@ if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
 $sourceAppDir = Join-Path $RepoRoot 'app'
 $sourcePrepDir = Join-Path $RepoRoot 'prep'
 $sourceMain = Join-Path $RepoRoot 'main.py'
+$sourceSubtitleStyleDir = Join-Path $RepoRoot 'resource\subtitle_style'
+$sourceFontsDir = Join-Path $RepoRoot 'resource\fonts'
 if (-not (Test-Path -LiteralPath (Join-Path $sourceAppDir 'config.py'))) {
     throw "仓库根目录不像 VideoCaptioner 仓库: $RepoRoot"
 }
@@ -219,6 +221,12 @@ if (Test-Path -LiteralPath $sourcePrepDir -PathType Container) {
 }
 if (Test-Path -LiteralPath $sourceMain -PathType Leaf) {
     $results += Sync-SingleFile -SourceFile $sourceMain -DestFile (Join-Path $targetRoot '_pystand_static.int') -DisplayName 'main.py -> _pystand_static.int'
+}
+if (Test-Path -LiteralPath $sourceSubtitleStyleDir -PathType Container) {
+    $results += Sync-Directory -SourceDir $sourceSubtitleStyleDir -DestDir (Join-Path $targetRoot 'resource\subtitle_style') -DisplayPrefix 'resource\subtitle_style\'
+}
+if (Test-Path -LiteralPath $sourceFontsDir -PathType Container) {
+    $results += Sync-Directory -SourceDir $sourceFontsDir -DestDir (Join-Path $targetRoot 'resource\fonts') -DisplayPrefix 'resource\fonts\'
 }
 
 $totalCopied = ($results | Measure-Object -Property Copied -Sum).Sum
