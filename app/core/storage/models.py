@@ -97,6 +97,17 @@ class UsageStatistics(Base):
         return f"<UsageStatistics({self.operation_type}:{self.service_name})>"
 
 
+class KeyValueCacheEntry(Base):
+    """通用键值状态缓存（版本检查、公告已读状态等）"""
+
+    __tablename__ = "key_value_cache"
+
+    key = Column(String(255), primary_key=True)
+    value = Column(JSON, nullable=False)
+    expires_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class DailyServiceUsage(Base):
     """每日服务使用次数表"""
 

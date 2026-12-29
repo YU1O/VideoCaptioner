@@ -28,6 +28,15 @@ from app.config import CACHE_PATH
 logger = setup_logger("subtitle_optimization_thread")
 
 
+def build_custom_prompt(task_file, custom_prompt_text: str = "") -> str:
+    """在用户自定义提示词前加入视频文件名上下文（回迁 upstream fdab06b）。"""
+    context_info = (
+        f'The subtitles below are from a file named "{task_file}". '
+        "Use this context to improve accuracy if needed.\n"
+    )
+    return context_info + (custom_prompt_text or "") + "\n"
+
+
 class SubtitleThread(QThread):
     finished = pyqtSignal(str, str)
     progress = pyqtSignal(int, str)
@@ -96,9 +105,14 @@ class SubtitleThread(QThread):
 
             # 字幕文件路径检查、对断句字幕路径进行定义
             subtitle_path = self.task.subtitle_path
+            task_file = (
+                Path(self.task.video_path)
+                if self.task.video_path
+                else (Path(subtitle_path) if subtitle_path else None)
+            )
             set_task_context(
                 task_id=self.task.task_id,
-                file_name=Path(subtitle_path).name if subtitle_path else "",
+                file_name=task_file.name if task_file else "",
                 stage="split",
             )
             output_name = (
@@ -159,7 +173,7 @@ class SubtitleThread(QThread):
                 self.update_all.emit(asr_data.to_json())
 
             # 3. 优化字幕
-            custom_prompt = subtitle_config.custom_prompt_text
+            custom_prompt = build_custom_prompt(task_file, subtitle_config.custom_prompt_text)
             self.subtitle_length = len(asr_data.segments)
 
             if subtitle_config.need_optimize:

@@ -169,8 +169,8 @@
 
 #### 暂不移植（跳过原因）
 
-- 架构重构 / 新子系统（旧 `app\` 结构不兼容，收益大且风险高）：`857d9d2`（其中 optimize、split、translate 三处 LLM 校验反馈循环已单独拆出移植，见下文）、`2293c17`、`c19e6f0`、`2a945fb`、`9e6843f`、`339646d`、`0a0708a`、`a52f2ed`、`ae338c6`、`b36b056`、`0da91eb`、`059d696`、`ec63863`、`ce65e3b`、`292a9c1`、`905a9cf`、`e8611b1`、`2eecfa4`、`17118d9`、`13d2327`、`4147ff8`、`618433d`、`00a6dfe`、`fdab06b`、`b1a276e`、`9623468`（`721a3c2` 的限流与缓存过期思路已按本地存储结构适配，见下文补充记录）
-- 依赖/发布/CI/文档/测试/清理：`adc10ef`、`f7cc478`、`2225e99`、`8fe4c65`、`d455e86`、`2b9244d`、`e6ec39b`、`65782c6`、`c626075`、`e3922f9`、`273b57b`、`cc72fe0`、`c507870`、`85bc07e`、`7d8329d`、`aec3e39`、`8dc18f1`、`ab0e8f5`、`3e688f3`、`153cd14`、`afd7cc4`、`160ded0`、`b815b32`、`5607b30`、`e47a860`、`472baad`、`bc60f29`、`f332d9e`、`d753521`、`8b1a347`、`4ad3604`、`b38a361`、`d88cac0`、`a8c126b`、`30332de`、`62805a2`、`825e758`、`575d602`
+- 架构重构 / 新子系统（旧 `app\` 结构不兼容，收益大且风险高）：`857d9d2`（其中 optimize、split、translate 三处 LLM 校验反馈循环已单独拆出移植，见下文）、`2293c17`、`c19e6f0`、`2a945fb`、`9e6843f`（模型列表过滤/排序已单独拆出移植，见下文）、`339646d`、`0a0708a`、`a52f2ed`、`ae338c6`、`b36b056`、`0da91eb`、`059d696`（版本检查逻辑已适配双字段移植，见下文）、`ec63863`、`ce65e3b`、`292a9c1`、`905a9cf`、`e8611b1`、`2eecfa4`（模型权重与 LLM agent loop 调参已单独移植，样式 UI 仍跳过）、`17118d9`、`13d2327`、`4147ff8`、`618433d`、`00a6dfe`、`fdab06b`（视频文件名上下文已移植，圆角渲染仍跳过）、`b1a276e`、`9623468`（`721a3c2` 的限流与缓存过期思路已按本地存储结构适配，见下文补充记录）
+- 依赖/发布/CI/文档/测试/清理：`adc10ef`、`f7cc478`、`2225e99`、`8fe4c65`、`d455e86`、`2b9244d`、`e6ec39b`、`65782c6`、`c626075`、`e3922f9`、`273b57b`、`cc72fe0`、`c507870`、`85bc07e`、`7d8329d`、`aec3e39`、`8dc18f1`、`ab0e8f5`、`3e688f3`、`153cd14`、`afd7cc4`、`160ded0`、`b815b32`、`5607b30`、`e47a860`、`472baad`、`bc60f29`、`f332d9e`、`d753521`、`4ad3604`、`b38a361`、`d88cac0`、`a8c126b`、`30332de`、`62805a2`、`825e758`、`575d602`（`8b1a347` 下拉框搜索已移植）
 - 可选项/主观改动或不适用于本地：`3227f29`（resource 英文翻译，资源目录暂不同步）、`b58d878`（删除 `needs_remove_punctuation`，本地仍在使用）、`11a6463`（macOS whisper GPU 路径）、`a4a3485` 中的 `subtitle_thread` 注释保存（本地保留当前保存行为）
 - 本地已有对应实现：`fc95c50`、`676c879`、`a61bfde` 的 LLM 请求日志界面、HTTPX 请求日志钩子、任务上下文与翻译提示词已在 `025bd0b`/`024be00` 落地；本轮核对 `standard.md`/`reflect.md` 与上游一致，并清理 `single.md` 行尾空格
 
@@ -195,11 +195,15 @@
   - `app\core\subtitle_processor\split.py`（界面实际使用的断句路径）：`_split_with_agent_loop()`，最多 2 步；校验断句与原文相似度 ≥0.96、每段字数/词数不超限，失败后追加错误反馈要求输出完整带 `<br>` 文本；缓存同样校验并跳过无效结果。同步更新旧的 `split_by_llm.py` 备用实现。
   - `app\core\subtitle_processor\translate.py`（`OpenAITranslator`）：`_agent_loop()`，最多 3 步；校验翻译 JSON 为 dict、key 与原文完全匹配、反思模式必须含 `native_translation` 字段，失败反馈重试；校验缓存，最终失败仍保留单条翻译降级。
   - 新增 `tests\test_llm_agent_loop.py` 覆盖 key 缺失/多余、过度改写、断句改字/超长、翻译反思结构、最大步数、无效缓存忽略等 15 个用例。
-- 二次只读审计 `df59289..95842ec` 中之前归为“跳过/可选”的提交，目前仍未改动、可按需确认的小候选：
-  - `8b1a347`：设置页可编辑下拉框加入包含匹配的搜索自动完成（`app\components\EditComboBoxSettingCard.py`，约 17 行，本地可直接适配）。
-  - `fdab06b`：字幕任务把视频文件名注入任务上下文，并把文件名作为 LLM 优化/翻译上下文（`app\thread\subtitle_thread.py`），可让模型理解文件名相关术语；未依赖圆角渲染，可单独拆。
-  - `2eecfa4`：模型列表排序权重补充 `gemini-3`、`doubao`、`qwen` 等（对应本地 `app\core\utils\test_opanai.py` 的权重函数）。
-  - `059d696`：版本检查改用远端新 API 字段并移除旧版远端 `update_code` 执行逻辑；涉及远端接口与公告行为变化，暂不建议直接搬。
+- 二次只读审计 `df59289..95842ec` 中识别出的 4 项小候选已在后续“4 项小改及配套改动”中完成。
+
+### 2026-12-29 补充：4 项小改及配套改动
+
+- `8b1a347` 下拉框搜索自动完成：`app\components\EditComboBoxSettingCard.py` 加入 `QCompleter`（不区分大小写、包含匹配），`addItems` 同步更新 `self.items`，初始化/添加/重置选项后重建 completer。
+- `fdab06b` 视频文件名上下文（仅字幕任务部分；同提交的 `rounded_renderer` 改动依赖未移植的新样式系统，跳过）：`app\thread\subtitle_thread.py` 优先用 `video_path`、否则用 `subtitle_path` 作为任务上下文文件名；在自定义提示词前注入文件名上下文，优化和翻译都会带上。
+- `9e6843f` + `2eecfa4` 模型列表排序（实际来源是 `9e6843f` 的模型过滤/权重逻辑，`2eecfa4` 仅补充 Gemini 3 和豆包权重）：`app\core\utils\test_opanai.py` 提取 `get_model_weight`，权重为 `gpt-5/claude-4/gemini-2/gemini-3`=10、`gpt-4`=5、`deepseek/glm/qwen/doubao`=3；同时过滤 `tts/transcribe/realtime/embedding/vision/audio/search/text-/image/whisper/gpt-3.5/gpt-4-` 等非文本模型。
+- `059d696` 版本检查重构（适配本地存储并兼容线上旧接口）：新增 `app\thread\version_checker_thread.py`，删除旧 `version_manager_thread.py`；`app\core\storage\models.py` 新增 `key_value_cache` 表，`cache_manager.py` 新增 `KeyValueCacheStore`/`get_version_state_cache()` 保存公告和版本已读状态（不随推理缓存开关关闭）。版本接口同时兼容新字段 `latest_version/update_required` 与线上仍在返回的旧字段 `version/force_update`、`history.available`，不再读取或执行远端 `update_code`；主窗口改为 `VersionChecker`，需要更新时提示并禁用主页/批量处理入口。
+- 新增 `tests\test_ported_small_features.py` 覆盖模型过滤排序、键值缓存过期、版本接口新旧字段兼容/公告去重/无远端代码执行、文件名提示词拼接。
 
 ## 选择性回迁上游的工作流
 

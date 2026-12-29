@@ -16,7 +16,9 @@ from .models import (
     ASRCache,
     ASRRateLimitRecord,
     DailyServiceUsage,
+    KeyValueCacheEntry,
 )
+from app.config import CACHE_PATH
 
 logger = logging.getLogger(__name__)
 
@@ -379,6 +381,72 @@ class CacheManager(BaseManager):
         except Exception as e:
             self.logger.error(f"Error checking ASR rate limit: {str(e)}")
             raise
+
+
+class KeyValueCacheStore(BaseManager):
+    """基于 SQLite 的通用键值状态存储，不随全局推理缓存开关关闭。"""
+
+    def get(self, key: str, default=None):
+        if not key:
+            return default
+        try:
+            with self.db_manager.get_session() as session:
+                entry = (
+                    session.query(KeyValueCacheEntry).filter_by(key=key).first()
+                )
+                if not entry:
+                    return default
+                if entry.expires_at is not None and entry.expires_at < datetime.utcnow():
+                    session.delete(entry)
+                    session.commit()
+                    return default
+                return entry.value
+        except Exception as e:
+            self.logger.error(f"Error getting key-value cache: {str(e)}")
+            return default
+
+    def set(self, key: str, value, expire: Optional[int] = None):
+        if not key:
+            raise ValueError("Key cannot be empty")
+        now = datetime.utcnow()
+        expires_at = (
+            now + timedelta(seconds=expire) if expire is not None else None
+        )
+        try:
+            with self.db_manager.get_session() as session:
+                entry = (
+                    session.query(KeyValueCacheEntry).filter_by(key=key).first()
+                )
+                if entry:
+                    entry.value = value
+                    entry.expires_at = expires_at
+                    entry.updated_at = now
+                else:
+                    session.add(
+                        KeyValueCacheEntry(
+                            key=key,
+                            value=value,
+                            expires_at=expires_at,
+                            updated_at=now,
+                        )
+                    )
+                session.commit()
+        except Exception as e:
+            self.logger.error(f"Error setting key-value cache: {str(e)}")
+            raise
+
+
+_version_state_cache: Optional[KeyValueCacheStore] = None
+
+
+def get_version_state_cache() -> KeyValueCacheStore:
+    """获取版本检查状态缓存（懒加载，复用本地 cache.db）。"""
+    global _version_state_cache
+    if _version_state_cache is None:
+        _version_state_cache = KeyValueCacheStore(
+            DatabaseManager(str(CACHE_PATH))
+        )
+    return _version_state_cache
 
 
 class ServiceUsageManager(BaseManager):

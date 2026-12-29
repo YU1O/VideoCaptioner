@@ -28,7 +28,6 @@ from app.config import AUTHOR, FEEDBACK_URL, HELP_URL, RELEASE_URL, VERSION, YEA
 from app.core.entities import LLMServiceEnum, TranscribeModelEnum, TranslatorServiceEnum
 from app.core.storage.cache_manager import set_cache_enabled
 from app.core.utils.test_opanai import get_openai_models, test_openai
-from app.thread.version_manager_thread import VersionManager
 from app.components.MySettingCard import ComboBoxSettingCard as MyComboBoxSettingCard
 
 

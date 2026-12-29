@@ -32,6 +32,18 @@ def test_openai(base_url, api_key, model):
         return False, str(e)
 
 
+def get_model_weight(model_name: str) -> int:
+    """按优先级对不同大模型排序（回迁上游 9e6843f + 2eecfa4）。"""
+    model_name = model_name.lower()
+    if model_name.startswith(("gpt-5", "claude-4", "gemini-2", "gemini-3")):
+        return 10
+    if model_name.startswith("gpt-4"):
+        return 5
+    if model_name.startswith(("deepseek", "glm", "qwen", "doubao")):
+        return 3
+    return 0
+
+
 def get_openai_models(base_url, api_key):
     try:
         # 创建OpenAI客户端并获取模型列表
@@ -39,22 +51,27 @@ def get_openai_models(base_url, api_key):
             base_url=base_url, api_key=api_key, timeout=5
         ).models.list()
 
-        # 根据不同模型设置权重进行排序
-        def get_model_weight(model_name):
-            model_name = model_name.lower()
-            if model_name.startswith(("gpt-4o", "claude-3-5")):
-                return 10
-            elif model_name.startswith("gpt-4"):
-                return 5
-            elif model_name.startswith("claude-3"):
-                return 6
-            elif model_name.startswith(("deepseek", "glm")):
-                return 3
-            return 0
-
-        sorted_models = sorted(
-            [model.id for model in models], key=lambda x: (-get_model_weight(x), x)
+        # 去除非文本模型
+        non_text_models = (
+            "tts",
+            "transcribe",
+            "realtime",
+            "embedding",
+            "vision",
+            "audio",
+            "search",
+            "text-",
+            "image",
+            "whisper",
+            "gpt-3.5",
+            "gpt-4-",
         )
-        return sorted_models
+        model_ids = [
+            model.id
+            for model in models
+            if not any(keyword in model.id.lower() for keyword in non_text_models)
+        ]
+
+        return sorted(model_ids, key=lambda x: (-get_model_weight(x), x))
     except Exception:
         return []
