@@ -99,6 +99,10 @@ class WhisperAPI(BaseASR):
                 **args,
             )
             logger.info("音频识别完成")
+            if isinstance(completion, str):
+                raise ValueError(
+                    "WhisperAPI returned type error, please check your base URL."
+                )
             return completion.to_dict()
         except Exception as e:
             logger.exception(f"音频识别失败: {str(e)}")

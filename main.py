@@ -27,7 +27,12 @@ for file in os.listdir():
 
 from PyQt5.QtCore import Qt, QTranslator
 from PyQt5.QtWidgets import QApplication
-from qfluentwidgets import FluentTranslator
+
+# 屏蔽 qfluentwidgets 导入时打印的广告
+with open(os.devnull, "w") as _devnull:
+    sys.stdout, _stdout = _devnull, sys.stdout
+    from qfluentwidgets import FluentTranslator
+    sys.stdout = _stdout
 
 from app.common.config import cfg
 from app.config import RESOURCE_PATH

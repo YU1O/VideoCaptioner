@@ -34,3 +34,42 @@ def open_folder(path):
             subprocess.Popen(["xdg-open", path])
         except (OSError, subprocess.SubprocessError):
             logger.warning(f"无法在当前系统打开文件夹: {path}")
+
+
+def is_macos() -> bool:
+    """检测是否为 macOS 系统"""
+    return platform.system() == "Darwin"
+
+
+def is_windows() -> bool:
+    """检测是否为 Windows 系统"""
+    return platform.system() == "Windows"
+
+
+def is_linux() -> bool:
+    """检测是否为 Linux 系统"""
+    return platform.system() == "Linux"
+
+
+def get_available_transcribe_models():
+    """获取当前平台可用的转录模型列表
+
+    macOS 上不支持 FasterWhisper，因为它依赖 CUDA/CuDNN
+    """
+    from app.core.entities import TranscribeModelEnum
+
+    all_models = list(TranscribeModelEnum)
+    if is_macos():
+        return [
+            model for model in all_models if model != TranscribeModelEnum.FASTER_WHISPER
+        ]
+    return all_models
+
+
+def is_model_available(model) -> bool:
+    """检查指定模型是否在当前平台可用"""
+    from app.core.entities import TranscribeModelEnum
+
+    if is_macos() and model == TranscribeModelEnum.FASTER_WHISPER:
+        return False
+    return True

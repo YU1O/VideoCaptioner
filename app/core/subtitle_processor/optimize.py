@@ -38,7 +38,7 @@ class SubtitleOptimizer:
         batch_num: int = 10,
         model: str = "gpt-4o-mini",
         custom_prompt: str = "",
-        temperature: float = 0.7,
+        temperature: float = 0.2,
         timeout: int = 60,
         retry_times: int = 1,
         update_callback: Optional[Callable] = None,
@@ -208,7 +208,7 @@ class SubtitleOptimizer:
         )
         if self.custom_prompt:
             user_prompt += (
-                f"\nReference content:\n<prompt>{self.custom_prompt}</prompt>"
+                f"\nReference content:\n<reference>{self.custom_prompt}</reference>"
             )
         return user_prompt
 

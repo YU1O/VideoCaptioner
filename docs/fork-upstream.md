@@ -162,15 +162,16 @@
 
 #### 本地已有对应实现或已由早期回迁覆盖
 
-- `9a2136b`（剪映接口版本，本地 `ff57f0c`）、`6eefa6d` UI 部分（本地 `8564b2a`）、`d0d8c66`（多音轨/音频处理，本地 `025bd0b` 等）、`62e9840`（ASR/视频信息适配）、`1f54b70`（缓存能力，本地已有 `CacheManager` 等价实现，不引入新 diskcache 架构）
-- `779e3ca`（Whisper API 连接测试）、`b528cac`（模型配置/平台适配）、`c9c3aa2`/`d12e18c`（视频质量 CRF/预设，本地 `83e6b7e`）、`2995dcb`（音频流信息，本地已有）、`617ef6d`（aria2c 配置，本地已有）、`9900001`（语言检测/分段基础，本地 `split.py` 已有）、`86c3834`（RTX 50 `float16` 等，本地 `6576c0b` 已有；其余日志微调不搬）
+- `9a2136b`（剪映接口版本，本地 `ff57f0c`）、`6eefa6d` UI 部分（本地 `8564b2a`）、`d0d8c66`（多音轨/音频处理，本地 `025bd0b` 等）、`1f54b70`（缓存能力，本地已有 `CacheManager` 等价实现，不引入新 diskcache 架构）
+- `779e3ca`（Whisper API 连接测试）、`c9c3aa2`/`d12e18c`（视频质量 CRF/预设，本地 `83e6b7e`）、`2995dcb`（音频流信息，本地已有）、`617ef6d`（aria2c 配置，本地已有）、`86c3834`（RTX 50 `float16` 等，本地 `6576c0b` 已有；其余日志微调不搬）
 - `eed4773`（FasterWhisper 幻觉过滤，本地 `6576c0b`）、`7356a39`（ASS 上下顺序，本地 `81d2305`）、`220de04`（ModelScope 进度回调，本地已有）、`82d16c4`（多线程下载，本地已有 aria2 实现）、`b6e6a5a`（语言自动检测能力，本地 `025bd0b`）、`05bf420`（删除行/文件夹拖入，本地 `ab4e32d`）、`b38da06`/`76dd080`（选中行重译与进度，本地 `025bd0b`）
 - `a4a3485`（配置默认 batch_size/thread_num 本地已是 10/10）、`06f3de4`（`handle_long_path` 幂等，本地已具备）、`a3d3dbd`（本地 ASS 过滤路径已单引号且没有对应预览渲染器）、`e5cd6ef`（platform_utils 本地已是 logger；agent 日志文案随本轮 agent loop 移植）
+- `62e9840`（WhisperAPI 类型保护、字幕临时文件唯一化）、`b528cac`（平台模型过滤）、`9900001`（多语言分词与预处理）已在下方“全量复核漏搬配套”中按最终版本补齐。
 
 #### 暂不移植（跳过原因）
 
-- 架构重构 / 新子系统（旧 `app\` 结构不兼容，收益大且风险高）：`857d9d2`（其中 optimize、split、translate 三处 LLM 校验反馈循环已单独拆出移植，见下文）、`2293c17`、`c19e6f0`、`2a945fb`、`9e6843f`（模型列表过滤/排序已单独拆出移植，见下文）、`339646d`、`0a0708a`（仅字幕线程中移除旧断句文件清理分支已回迁）、`a52f2ed`、`ae338c6`、`b36b056`、`0da91eb`、`059d696`（版本检查逻辑已适配双字段移植，见下文）、`ec63863`、`ce65e3b`、`292a9c1`、`905a9cf`、`e8611b1`、`2eecfa4`（模型权重与 LLM agent loop 调参已单独移植，样式 UI 仍跳过）、`17118d9`、`13d2327`、`4147ff8`、`618433d`、`00a6dfe`、`fdab06b`（视频文件名上下文已移植，圆角渲染仍跳过）、`b1a276e`、`721a3c2`（限流与缓存过期思路已按本地存储结构适配，见下文补充记录）
-- 依赖/发布/CI/文档/测试/清理：`adc10ef`、`f7cc478`、`2225e99`、`8fe4c65`、`d455e86`、`2b9244d`、`e6ec39b`、`65782c6`、`c626075`、`e3922f9`、`273b57b`、`cc72fe0`、`c507870`、`85bc07e`、`7d8329d`、`aec3e39`、`8dc18f1`、`ab0e8f5`、`3e688f3`、`153cd14`、`afd7cc4`、`160ded0`、`b815b32`、`5607b30`、`e47a860`、`472baad`、`bc60f29`、`f332d9e`、`d753521`、`4ad3604`、`b38a361`、`d88cac0`、`a8c126b`、`30332de`、`62805a2`、`825e758`、`575d602`（`8b1a347` 下拉框搜索已移植）
+- 架构重构 / 新子系统（旧 `app\` 结构不兼容，收益大且风险高）：`857d9d2`（其中 optimize、split、translate 三处 LLM 校验反馈循环及新版 split/optimize 提示词已在下方“全量复核漏搬配套”补齐）、`2293c17`、`c19e6f0`、`2a945fb`、`9e6843f`（模型列表过滤/排序、优化温度 0.2、去掉断句后短句合并调用已单独拆出移植；本地“语义/句子断句方式”选项按本地功能保留）、`339646d`、`0a0708a`（仅字幕线程中移除旧断句文件清理分支已回迁）、`a52f2ed`、`ae338c6`、`b36b056`、`0da91eb`、`059d696`（版本检查逻辑已适配双字段移植，见下文）、`ec63863`、`ce65e3b`、`292a9c1`、`905a9cf`、`e8611b1`、`2eecfa4`（模型权重与 LLM agent loop 调参已单独移植，样式 UI 仍跳过）、`17118d9`、`13d2327`、`4147ff8`、`618433d`、`00a6dfe`、`fdab06b`（视频文件名上下文已移植，圆角渲染仍跳过）、`b1a276e`、`721a3c2`（限流与缓存过期思路已按本地存储结构适配，见下文补充记录）
+- 依赖/发布/CI/文档/测试/清理：`adc10ef`、`f7cc478`、`2225e99`、`8fe4c65`、`d455e86`、`2b9244d`、`e6ec39b`、`65782c6`、`c626075`、`e3922f9`、`273b57b`、`cc72fe0`、`c507870`、`85bc07e`、`7d8329d`、`aec3e39`、`8dc18f1`、`ab0e8f5`、`3e688f3`、`153cd14`、`afd7cc4`、`160ded0`、`b815b32`、`5607b30`、`e47a860`、`472baad`、`bc60f29`、`f332d9e`、`d753521`、`4ad3604`、`d88cac0`、`a8c126b`、`30332de`、`62805a2`、`575d602`（`8b1a347` 下拉框搜索已移植；`825e758` 的 FasterWhisper `--initial_prompt` 与 `b38a361` 的语言说明已在下方补齐）
 - 已复核回迁：`3227f29`、`e5cd6ef`、`11a6463`、`a4a3485`、`9623468`，详见下文补充记录；`b58d878` 保留本地标点开关，暂不移植。
 - 本地已有对应实现：`fc95c50`、`676c879`、`a61bfde` 的 LLM 请求日志界面、HTTPX 请求日志钩子、任务上下文与翻译提示词已在 `025bd0b`/`024be00` 落地；本轮核对 `standard.md`/`reflect.md` 与上游一致，并清理 `single.md` 行尾空格
 
@@ -204,6 +205,20 @@
 - `9e6843f` + `2eecfa4` 模型列表排序（实际来源是 `9e6843f` 的模型过滤/权重逻辑，`2eecfa4` 仅补充 Gemini 3 和豆包权重）：`app\core\utils\test_opanai.py` 提取 `get_model_weight`，权重为 `gpt-5/claude-4/gemini-2/gemini-3`=10、`gpt-4`=5、`deepseek/glm/qwen/doubao`=3；同时过滤 `tts/transcribe/realtime/embedding/vision/audio/search/text-/image/whisper/gpt-3.5/gpt-4-` 等非文本模型。
 - `059d696` 版本检查重构（适配本地存储并兼容线上旧接口）：新增 `app\thread\version_checker_thread.py`，删除旧 `version_manager_thread.py`；`app\core\storage\models.py` 新增 `key_value_cache` 表，`cache_manager.py` 新增 `KeyValueCacheStore`/`get_version_state_cache()` 保存公告和版本已读状态（不随推理缓存开关关闭）。版本接口同时兼容新字段 `latest_version/update_required` 与线上仍在返回的旧字段 `version/force_update`、`history.available`，不再读取或执行远端 `update_code`；主窗口改为 `VersionChecker`，需要更新时提示并禁用主页/批量处理入口。
 - 新增 `tests\test_ported_small_features.py` 覆盖模型过滤排序、键值缓存过期、版本接口新旧字段兼容/公告去重/无远端代码执行、文件名提示词拼接。
+
+### 2026-12-29 补充：全量复核漏搬配套
+
+对照 `upstream/master`（`95842ec`）最终文件重新核对已回迁/跳过提交及其后续历史，补齐以下此前漏掉的配套：
+
+- `825e758` FasterWhisper 提示词参数：`faster_whisper.py` 的 `--prompt` 改为 `--initial_prompt`。
+- `857d9d2`、`339646d`、`2995dcb`、`9e6843f` 的 LLM agent loop 配套：用上游最终版替换 `prompt.py` 的 `SPLIT_PROMPT_SENTENCE`、`OPTIMIZER_PROMPT`；优化上下文标签由 `<prompt>` 改为 `<reference>`，优化温度默认值由 `0.7` 改为 `0.2`；`split.py` 不再在合并后调用 `merge_short_segment()`。本地“语义断句/句子断句”选项属于本地保留功能，不按上游移除。
+- `9900001` 多语言文本处理：新增 `app/core/utils/text_utils.py`，`split.py` 复用统一的 `is_space_separated_language()`、`count_words()` 和 `preprocess_segments()`，修正俄语、阿拉伯语等按空格分词语言的计数和补空格逻辑。
+- `62e9840` 鲁棒性配套：`WhisperAPI._submit()` 增加接口返回字符串类型保护；`video_utils.py` 新增 `temporary_subtitle_file()` 上下文管理器，使用 `mkstemp` 生成唯一临时字幕并自动清理，替换固定 `temp_subtitle.{suffix}` 路径。
+- `b38da06` 主程序启动时屏蔽 qfluentwidgets 广告输出；`clearSelection()` 本地原本只在合并/删除后调用，与上游最终一致，重译完成回调不额外调用。
+- `b38a361` 同步 FasterWhisper、WhisperCpp、WhisperAPI、LanguageSettingDialog 的源语言说明文案为“音视频中说话的语言，默认根据前30秒自动识别”。
+- `b528cac` 跨平台模型过滤：`platform_utils.py` 增加平台判断和模型可用性函数，`config.py` 的转写模型配置改用平台感知验证器，macOS 上隐藏 FasterWhisper 设置页；Windows 行为不变。
+- `2eecfa4` 的断句警告“调整最大字数限制”提示后来在 `596234e` 已改为英文通用日志，不作为最终版功能补齐。
+- 新增 `tests\test_backport_companions.py` 覆盖上述提示词/温度/标签、多语言计数和预处理、FasterWhisper 参数、WhisperAPI 类型保护、临时字幕清理、macOS 模型过滤；完整测试共 51 项通过。
 
 ### 2026-12-29 补充：跳过项及配套改动复核
 

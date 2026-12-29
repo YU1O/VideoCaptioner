@@ -20,6 +20,7 @@ from qfluentwidgets import (
 )
 
 from app.config import WORK_PATH, SETTINGS_PATH
+from app.core.utils.platform_utils import get_available_transcribe_models
 from .local_paths import resolve_moss_asr_home, resolve_qwen3_asr_home
 from ..core.entities import (
     LLMServiceEnum,
@@ -62,6 +63,24 @@ class LanguageSerializer(ConfigSerializer):
 
     def deserialize(self, value: str):
         return Language(QLocale(value)) if value != "Auto" else Language.AUTO
+
+
+class PlatformAwareTranscribeModelValidator(OptionsValidator):
+    """平台相关的转录模型验证器，在 macOS 上自动过滤掉 FasterWhisper"""
+
+    def __init__(self):
+        # 不调用父类的 __init__，因为我们要自定义 options
+        self._options = get_available_transcribe_models()
+
+    @property
+    def options(self):
+        return self._options
+
+    def validate(self, value):
+        return value in self._options
+
+    def correct(self, value):
+        return value if self.validate(value) else self._options[0]
 
 
 class Config(QConfig):
@@ -143,7 +162,7 @@ class Config(QConfig):
         "Transcribe",
         "TranscribeModel",
         TranscribeModelEnum.BIJIAN,
-        OptionsValidator(TranscribeModelEnum),
+        PlatformAwareTranscribeModelValidator(),
         EnumSerializer(TranscribeModelEnum),
     )
     transcribe_output_format = OptionsConfigItem(

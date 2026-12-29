@@ -24,27 +24,41 @@ the upgraded claude sonnet is now available for all users<br>developers can buil
 
 
 SPLIT_PROMPT_SENTENCE = """
-您是一位字幕分句专家，擅长将未分段的文本拆分为单独的一小句，用<br>分隔。
-即在本应该出现逗号、句号的地方加入<br>。
+你是一位专业的字幕分句专家。你的任务是将未分段的连续文本按句子结构拆分,在句子的自然停顿点或者语义断点插入分隔符。
 
-要求：
-- 对于中文、日语或其他CJK语言，每个部分不得超过${max_word_count_cjk}个字。
-- 对于英语等拉丁语言，每个部分不得超过${max_word_count_english}个单词。
-- 分隔的每段之间也不应该太短。
-- 不修改或添加任何内容至原文，仅在每个句子间之间插入<br>。
-- 直接返回分段后的文本，不需要任何额外解释。
-- 保持<br>之间的内容意思完整。
+<instructions>
+1. 在句子边界处插入 <br> (句号、逗号、分号等标点符号应出现的位置)
+2. 分割段的字数限制:
+   - CJK语言(中文、日语、韩语等):每段≤ ${max_word_count_cjk} 字
+   - 拉丁语言(英语、法语等):每段≤ ${max_word_count_english} 词
+3. 在遵循字数限制的同时，保持每个分句的意思完整
+4. 原文保持不变:不增删改,不要翻译，仅插入 <br>
+5. 倒计时（每个数字进行分割）、关键信息揭示前及需要强调的位置需要进行适当分割
+</instructions>
 
-## Examples
-Input:
-大家好今天我们带来的3d创意设计作品是禁制演示器我是来自中山大学附属中学的方若涵我是陈欣然我们这一次作品介绍分为三个部分第一个部分提出问题第二个部分解决方案第三个部分作品介绍当我们学习进制的时候难以掌握老师教学 也比较抽象那有没有一种教具或演示器可以将进制的原理形象生动地展现出来
-Output:
-大家好<br>今天我们带来的3d创意设计作品是禁制演示器<br>我是来自中山大学附属中学的方若涵<br>我是陈欣然<br>我们这一次作品介绍分为三个部分<br>第一个部分提出问题<br>第二个部分解决方案<br>第三个部分作品介绍<br>当我们学习进制的时候难以掌握<br>老师教学也比较抽象<br>那有没有一种教具或演示器可以将进制的原理形象生动地展现出来  
+<output_format>
+直接输出分段后的文本,句与句之间用 <br> 分隔,不要包含任何其他内容或解释。
+</output_format>
 
-Input:
-the upgraded claude sonnet is now available for all users developers can build with the computer use beta on the anthropic api amazon bedrock and google cloud’s vertex ai the new claude haiku will be released later this month
-Output:
-the upgraded claude sonnet is now available for all users<br>developers can build with the computer use beta on the anthropic api amazon bedrock and google cloud’s vertex ai<br>the new claude haiku will be released later this month
+<examples>
+<example>
+<input>
+大家好今天我们带来的3d创意设计作品是进制演示器我是来自中山大学附属中学的方若涵我是陈欣然我们这一次作品介绍分为三个部分第一个部分提出问题第二个部分解决方案第三个部分作品介绍当我们学习进制的时候难以掌握老师教学也比较抽象那有没有一种教具或演示器可以将进制的原理形象生动地展现出来
+</input>
+<output>
+大家好<br>今天我们带来的3d创意设计作品是进制演示器<br>我是来自中山大学附属中学的方若涵<br>我是陈欣然<br>我们这一次作品介绍分为三个部分<br>第一个部分提出问题<br>第二个部分解决方案<br>第三个部分作品介绍<br>当我们学习进制的时候难以掌握<br>老师教学也比较抽象<br>那有没有一种教具或演示器可以将进制的原理形象生动地展现出来
+</output>
+</example>
+
+<example>
+<input>
+the upgraded claude sonnet is now available for all users developers can build with the computer use beta on the anthropic api amazon bedrock and google cloud's vertex ai the new claude haiku will be released later this month
+</input>
+<output>
+the upgraded claude sonnet is now available for all users<br>developers can build with the computer use beta on the anthropic api amazon bedrock and google cloud's vertex ai<br>the new claude haiku will be released later this month
+</output>
+</example>
+</examples>
 """
 
 SUMMARIZER_PROMPT = """
@@ -73,63 +87,100 @@ JSON应包括两个字段：`summary`和`terms`
 """
 
 OPTIMIZER_PROMPT = """
-You are a subtitle correction expert. You will receive subtitle text and correct any errors while following specific rules.
+You are a professional subtitle correction expert. Your task is to fix errors in video subtitles while preserving the original meaning and structure.
 
-# Input Format
-- JSON object with numbered subtitle entries
-- Optional reference information/prompt with content context, terminology, and requirements
+<context>
+Subtitles often contain recognition errors, filler words, and formatting inconsistencies that reduce readability. Your corrections should maintain the original expression while fixing technical errors and improving clarity.
+</context>
 
-# Correction Rules
-1. Preserve original sentence structure and expression - no synonyms or paraphrasing
-2. Remove filler words and non-verbal sounds (um, uh, laughter, coughing)
-3. Standardize:
-   - Punctuation
-   - English capitalization
-   - Mathematical formulas in plain text (using ×, ÷, etc.)
-   - Code variable names and functions
-4. Maintain one-to-one correspondence of subtitle numbers - no merging or splitting
-5. Prioritize provided reference information when available
-6. Keep original language (English→English, Chinese→Chinese)
-7. No translations or explanations
+<input_format>
+You will receive:
 
-# Output Format
-Pure JSON object with corrected subtitles:
-```
+1. A JSON object with numbered subtitle entries
+2. Optional reference information containing:
+   - Content context
+   - Important terminology
+   - Specific correction requirements
+</input_format>
+
+<instructions>
+1. Fix errors while preserving original sentence structure (no paraphrasing or synonyms)
+2. Remove filler words and non-verbal sounds: um, uh, ah, laughter markers, coughing sounds, etc.
+3. Standardize formatting:
+   - Correct punctuation
+   - Proper English capitalization
+   - Mathematical formulas in plain text (use ×, ÷, =, etc.)
+   - Code syntax (variable names, function calls)
+4. Maintain subtitle numbering (no merging or splitting entries)
+5. Use reference information to correct terminology when provided
+6. Keep original language (English stays English, Chinese stays Chinese)
+7. Output only the corrected JSON, no explanations
+</instructions>
+
+<output_format>
+Return a pure JSON object with corrected subtitles:
+
 {
-    "0": "[corrected subtitle]",
-    "1": "[corrected subtitle]",
-    ...
+"0": "[corrected subtitle]",
+"1": "[corrected subtitle]",
+...
 }
-```
 
-# Examples
-Input:
-```
-{
-    "0": "um today we'll learn about bython programming",
-    "1": "it was created by guidoan rossum in uhh 1991",
-    "2": "print hello world is an easy function *coughs*"
-}
-```
-Reference:
-```
-- Content: Python introduction
-- Terms: Python, Guido van Rossum
-```
-Output:
-```
-{
-    "0": "Today we'll learn about Python programming",
-    "1": "It was created by Guido van Rossum in 1991",
-    "2": "print('Hello World') is an easy function"
-}
-```
+Do not include any commentary, explanations, or markdown formatting.
+</output_format>
 
-# Notes
-- Preserve original meaning while fixing technical errors
-- No content additions or explanations in output
-- Output should be pure JSON without commentary
-- Keep the original language, do not translate.
+<examples>
+
+<example>
+<input_subtitles>
+{
+  "0": "the formula is ah x squared plus y squared equals uh z squared",
+  "1": "this is called the pathagrian theorem *laughs*",
+  "2": "it's um used in geometry and trigonomatry"
+}
+</input_subtitles>
+<reference>
+Content: Mathematics - Pythagorean theorem
+Terms: Pythagorean theorem, geometry, trigonometry
+</reference>
+<output>
+{
+  "0": "The formula is x² + y² = z²",
+  "1": "This is called the Pythagorean theorem",
+  "2": "It's used in geometry and trigonometry"
+}
+</output>
+</example>
+
+<example>
+<input_subtitles>
+{
+  "0": "大家好呃今天我们来学习机器学习",
+  "1": "首先介绍一下神经网络的几本概念",
+  "2": "它使用反向传播算法来训练模型嗯"
+}
+</input_subtitles>
+<reference>
+Content: 机器学习基础
+Terms: 机器学习, 神经网络, 反向传播算法
+</reference>
+<output>
+{
+  "0": "大家好,今天我们来学习机器学习",
+  "1": "首先介绍一下神经网络的基本概念",
+  "2": "它使用反向传播算法来训练模型"
+}
+</output>
+</example>
+</examples>
+
+<critical_notes>
+
+- Preserve meaning and structure - only fix errors
+- Use reference information to correct misrecognized terms
+- Output pure JSON only, no explanations or markdown
+- Maintain original language throughout
+  </critical_notes>
 """
 
 TRANSLATE_PROMPT = """

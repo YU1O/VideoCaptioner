@@ -1,3 +1,5 @@
+from typing import Optional
+
 from PyQt5.QtCore import Qt
 from PyQt5.QtWidgets import (
     QHBoxLayout,
@@ -26,6 +28,7 @@ from ..core.entities import (
     VadMethodEnum,
     WhisperModelEnum,
 )
+from ..core.utils.platform_utils import is_macos
 from .EditComboBoxSettingCard import EditComboBoxSettingCard
 from .FasterWhisperSettingWidget import FasterWhisperSettingWidget
 from .LineEditSettingCard import LineEditSettingCard
@@ -50,7 +53,10 @@ class TranscriptionSettingCard(QWidget):
         self.empty_widget = QWidget(self)  # 添加空白页面作为默认显示
         self.whisper_cpp_widget = WhisperCppSettingWidget(self)
         self.whisper_api_widget = WhisperAPISettingWidget(self)
-        self.faster_whisper_widget = FasterWhisperSettingWidget(self)
+        # FasterWhisper 在 macOS 上不可用
+        self.faster_whisper_widget: Optional[FasterWhisperSettingWidget] = None
+        if not is_macos():
+            self.faster_whisper_widget = FasterWhisperSettingWidget(self)
         self.qwen3_widget = LocalASRInfoWidget(
             self,
             model=TranscribeModelEnum.QWEN3_ASR,
@@ -63,7 +69,8 @@ class TranscriptionSettingCard(QWidget):
         self.stacked_widget.addWidget(self.empty_widget)  # 添加空白页面
         self.stacked_widget.addWidget(self.whisper_cpp_widget)
         self.stacked_widget.addWidget(self.whisper_api_widget)
-        self.stacked_widget.addWidget(self.faster_whisper_widget)
+        if self.faster_whisper_widget is not None:
+            self.stacked_widget.addWidget(self.faster_whisper_widget)
         self.stacked_widget.addWidget(self.qwen3_widget)
         self.stacked_widget.addWidget(self.moss_widget)
 
@@ -76,7 +83,8 @@ class TranscriptionSettingCard(QWidget):
         elif value == TranscribeModelEnum.WHISPER_API.value:
             self.stacked_widget.setCurrentWidget(self.whisper_api_widget)
         elif value == TranscribeModelEnum.FASTER_WHISPER.value:
-            self.stacked_widget.setCurrentWidget(self.faster_whisper_widget)
+            if self.faster_whisper_widget is not None:
+                self.stacked_widget.setCurrentWidget(self.faster_whisper_widget)
         elif value == TranscribeModelEnum.QWEN3_ASR.value:
             self.stacked_widget.setCurrentWidget(self.qwen3_widget)
         elif value == TranscribeModelEnum.MOSS_ASR.value:

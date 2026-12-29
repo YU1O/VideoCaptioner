@@ -23,6 +23,12 @@ from app.core.subtitle_processor.prompt import (
     SPLIT_PROMPT_SENTENCE,
 )
 from app.core.utils.logger import setup_logger
+from app.core.utils.text_utils import (
+    count_words,
+    is_mainly_cjk,
+    is_pure_punctuation,
+    is_space_separated_language,
+)
 
 logger = setup_logger("subtitle_splitter")
 
@@ -36,130 +42,17 @@ MAX_GAP = 1500  # 允许每个词语之间的最大时间间隔（毫秒）
 MAX_SPLIT_STEPS = 2  # Agent loop最大校验反馈次数
 
 
-def is_pure_punctuation(text: str) -> bool:
-    """
-    检查字符串是否仅由标点符号组成
-
-    Args:
-        text: 待检查的文本
-
-    Returns:
-        bool: 是否仅包含标点符号
-    """
-    return not re.search(r"\w", text, flags=re.UNICODE)
-
-
-def is_mainly_cjk(text: str) -> bool:
-    """
-    判断文本是否主要由中日韩文字组成
-
-    Args:
-        text: 输入文本
-
-    Returns:
-        bool: 如果CJK字符占比超过50%则返回True
-    """
-    # 定义以单字形式出现的语言字符范围
-    cjk_patterns = [
-        # 东亚语言
-        r"[\u4e00-\u9fff]",  # 中日韩统一表意文字
-        r"[\u3040-\u309f]",  # 日文平假名
-        r"[\u30a0-\u30ff]",  # 日文片假名
-        r"[\uac00-\ud7af]",  # 韩文音节
-        r"[\u3130-\u318f]",  # 韩文兼容字母
-        # 东南亚语言
-        r"[\u0e00-\u0e7f]",  # 泰文
-        r"[\u0e80-\u0eff]",  # 老挝文
-        r"[\u1000-\u109f]",  # 缅甸文
-        r"[\u1780-\u17ff]",  # 高棉文(柬埔寨)
-        # 南亚语言
-        r"[\u0900-\u097f]",  # 天城文(印地语等)
-        r"[\u0980-\u09ff]",  # 孟加拉语
-        r"[\u0a00-\u0a7f]",  # 古木基文(旁遮普语)
-        r"[\u0b00-\u0b7f]",  # 奥里亚文
-        r"[\u0c00-\u0c7f]",  # 泰卢固文
-        r"[\u0c80-\u0cff]",  # 卡纳达文
-        r"[\u0d00-\u0d7f]",  # 马拉雅拉姆文
-        r"[\u0d80-\u0dff]",  # 僧伽罗文(斯里兰卡)
-        # 其他
-        r"[\u1100-\u11ff]",  # 谚文字母
-        r"[\u3100-\u312f]",  # 注音符号
-    ]
-
-    # 计算CJK字符数
-    cjk_count = 0
-    for pattern in cjk_patterns:
-        cjk_count += len(re.findall(pattern, text))
-
-    # 计算总字符数（不包括空白字符）
-    total_chars = len("".join(text.split()))
-
-    # 如果CJK字符占比超过50%，则认为主要是CJK文本
-    return cjk_count / total_chars > 0.5 if total_chars > 0 else False
-
-
-def count_words(text: str) -> int:
-    """
-    统计多语言文本中的字符/单词数
-    支持:
-    - 英文（按空格分词）
-    - CJK文字（中日韩统一表意文字）
-    - 韩文/谚文
-    - 泰文
-    - 阿拉伯文
-    - 俄文西里尔字母
-    - 希伯来文
-    - 越南文
-    每个字符都计为1个单位，英文按照空格分词计数
-
-    Args:
-        text: 输入文本
-
-    Returns:
-        int: 字符/单词总数
-    """
-    # 定义各种语言的Unicode范围
-    patterns = [
-        r"[\u4e00-\u9fff]",  # 中日韩统一表意文字
-        r"[\u3040-\u309f]",  # 平假名
-        r"[\u30a0-\u30ff]",  # 片假名
-        r"[\uac00-\ud7af]",  # 韩文音节
-        r"[\u0e00-\u0e7f]",  # 泰文
-        r"[\u0600-\u06ff]",  # 阿拉伯文
-        r"[\u0400-\u04ff]",  # 西里尔字母（俄文等）
-        r"[\u0590-\u05ff]",  # 希伯来文
-        r"[\u1e00-\u1eff]",  # 越南文
-        r"[\u3130-\u318f]",  # 韩文兼容字母
-    ]
-
-    # 统计所有非英文字符
-    non_english_chars = 0
-    remaining_text = text
-
-    for pattern in patterns:
-        # 计算当前语言的字符数
-        chars = len(re.findall(pattern, remaining_text))
-        non_english_chars += chars
-        # 从文本中移除已计数的字符
-        remaining_text = re.sub(pattern, " ", remaining_text)
-
-    # 计算英文单词数（处理剩余的文本）
-    english_words = len(remaining_text.strip().split())
-
-    return non_english_chars + english_words
-
-
 def preprocess_segments(
     segments: List[ASRDataSeg], need_lower: bool = True
 ) -> List[ASRDataSeg]:
-    """
-    预处理ASR数据分段:
+    """预处理ASR数据分段
+
     1. 移除纯标点符号的分段
-    2. 对仅包含字母、数字和撇号的文本进行小写处理并添加空格
+    2. 为需要空格分隔的语言添加空格（英语、俄语、阿拉伯语等，不包括CJK）
 
     Args:
         segments: ASR数据分段列表
-        need_lower: 是否需要转换为小写
+        need_lower: 是否转小写（仅对拉丁和西里尔字母有效）
 
     Returns:
         List[ASRDataSeg]: 处理后的分段列表
@@ -167,12 +60,12 @@ def preprocess_segments(
     new_segments = []
     for seg in segments:
         if not is_pure_punctuation(seg.text):
-            # 如果文本只包含字母、数字和撇号，则将其转换为小写并添加一个空格
-            if re.match(r"^[a-zA-Z0-9\']+$", seg.text.strip()):
+            text = seg.text.strip()
+            # 检查是否为需要空格分隔的语言（不包括CJK）
+            if is_space_separated_language(text):
                 if need_lower:
-                    seg.text = seg.text.lower() + " "
-                else:
-                    seg.text = seg.text + " "
+                    text = text.lower()
+                seg.text = text + " "
             new_segments.append(seg)
     return new_segments
 
@@ -376,9 +269,6 @@ class SubtitleSplitter:
 
             # 合并所有处理后的分段
             final_segments = self._merge_processed_segments(processed_segments)
-
-            # 对短句进行合并优化
-            self.merge_short_segment(final_segments)
 
             return ASRData(final_segments)
 

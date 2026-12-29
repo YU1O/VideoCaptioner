@@ -3,6 +3,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, Literal, Optional
 
@@ -10,6 +11,33 @@ from ..utils.logger import setup_logger
 from ..utils.ass_auto_wrap import auto_wrap_ass_file
 
 logger = setup_logger("video_utils")
+
+
+@contextmanager
+def temporary_subtitle_file(subtitle_path: str):
+    """临时字幕文件上下文管理器
+
+    自动复制字幕文件到临时位置，使用后自动清理
+
+    Args:
+        subtitle_path: 原始字幕文件路径
+
+    Yields:
+        临时字幕文件路径
+    """
+    suffix = Path(subtitle_path).suffix.lower()
+    temp_fd, temp_path = tempfile.mkstemp(
+        suffix=suffix, prefix="VideoCaptioner_subtitle_"
+    )
+    os.close(temp_fd)
+
+    try:
+        # 复制字幕到临时位置
+        shutil.copy2(subtitle_path, temp_path)
+        yield temp_path
+    finally:
+        # 自动清理临时文件
+        Path(temp_path).unlink(missing_ok=True)
 
 
 def video2audio(
@@ -134,13 +162,41 @@ def add_subtitles(
     assert Path(input_file).is_file(), "输入文件不存在"
     assert Path(subtitle_file).is_file(), "字幕文件不存在"
 
-    # 移动到临时文件  Fix: 路径错误
+    # 使用临时文件上下文管理器处理字幕（自动清理）
+    with temporary_subtitle_file(subtitle_file) as temp_subtitle_path:
+        return _add_subtitles_with_temp_subtitle(
+            input_file,
+            temp_subtitle_path,
+            output,
+            crf=crf,
+            preset=preset,
+            vcodec=vcodec,
+            soft_subtitle=soft_subtitle,
+            progress_callback=progress_callback,
+        )
+
+
+def _add_subtitles_with_temp_subtitle(
+    input_file: str,
+    subtitle_file: str,
+    output: str,
+    crf: int = 23,
+    preset: Literal[
+        "ultrafast",
+        "superfast",
+        "veryfast",
+        "faster",
+        "fast",
+        "medium",
+        "slow",
+        "slower",
+        "veryslow",
+    ] = "medium",
+    vcodec: str = "libx264",
+    soft_subtitle: bool = False,
+    progress_callback: callable = None,
+) -> None:
     suffix = Path(subtitle_file).suffix.lower()
-    temp_dir = Path(tempfile.gettempdir()) / "VideoCaptioner"
-    temp_dir.mkdir(exist_ok=True)
-    temp_subtitle = temp_dir / f"temp_subtitle.{suffix}"
-    shutil.copy2(subtitle_file, temp_subtitle)
-    subtitle_file = str(temp_subtitle)
 
     # video_info = get_video_info(input_file)
     if suffix == ".ass":
@@ -291,10 +347,6 @@ def add_subtitles(
             if process and process.poll() is None:  # 如果进程还在运行
                 process.kill()  # 如果进程没有及时终止，强制结束它
             raise
-        finally:
-            # 删除临时文件
-            if temp_subtitle.exists():
-                temp_subtitle.unlink()
 
 
 def get_video_info(
