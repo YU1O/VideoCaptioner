@@ -1,4 +1,5 @@
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -147,6 +148,47 @@ class FromSrtBilingualTest(unittest.TestCase):
         self.assertEqual(data.segments[0].translated_text, "Hello")
         self.assertEqual(data.segments[1].text, "再见")
         self.assertEqual(data.segments[1].translated_text, "Goodbye")
+
+    def test_to_vtt_layouts(self):
+        data = ASRData(
+            [
+                ASRDataSeg("你好", 1000, 2500, "Hello"),
+                ASRDataSeg("再见", 3000, 4000, "Goodbye"),
+            ]
+        )
+
+        default_vtt = data.to_vtt()
+        self.assertTrue(default_vtt.startswith("WEBVTT\n\n1\n"))
+        self.assertIn("00:00:01.000 --> 00:00:02.500\n你好\nHello", default_vtt)
+        self.assertIn("00:00:03.000 --> 00:00:04.000\n再见\nGoodbye", default_vtt)
+
+        translated_top = data.to_vtt(layout="译文在上")
+        self.assertIn("00:00:01.000 --> 00:00:02.500\nHello\n你好", translated_top)
+
+        only_original = data.to_vtt(layout="仅原文")
+        self.assertNotIn("Hello", only_original)
+        self.assertIn("你好", only_original)
+
+        only_translated = data.to_vtt(layout="仅译文")
+        self.assertIn("Hello", only_translated)
+        self.assertNotIn("你好", only_translated)
+
+    def test_save_vtt_file(self):
+        data = ASRData([ASRDataSeg("你好", 1000, 2000, "Hello")])
+        with tempfile.TemporaryDirectory() as temp_dir:
+            save_path = str(Path(temp_dir) / "subtitle.vtt")
+            data.save(save_path, layout="原文在上")
+            content = Path(save_path).read_text(encoding="utf-8")
+        self.assertIn("WEBVTT", content)
+        self.assertIn("00:00:01.000 --> 00:00:02.000\n你好\nHello", content)
+
+    def test_vtt_parser_reads_exported_content(self):
+        data = ASRData([ASRDataSeg("你好", 1000, 2000, "Hello")])
+        parsed = ASRData.from_vtt(data.to_vtt())
+        self.assertEqual(len(parsed), 1)
+        self.assertEqual(parsed.segments[0].start_time, 1000)
+        self.assertEqual(parsed.segments[0].end_time, 2000)
+        self.assertEqual(parsed.segments[0].text, "你好\nHello")
 
 
 if __name__ == "__main__":

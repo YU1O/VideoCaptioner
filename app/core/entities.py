@@ -79,6 +79,16 @@ class OutputSubtitleFormatEnum(Enum):
     TXT = "txt"
 
 
+class TranscribeOutputFormatEnum(Enum):
+    """转录输出格式"""
+
+    SRT = "SRT"
+    ASS = "ASS"
+    VTT = "VTT"
+    TXT = "TXT"
+    ALL = "All"
+
+
 class LLMServiceEnum(Enum):
     """LLM服务"""
 
@@ -620,6 +630,7 @@ class TranscribeConfig:
     transcribe_language: str = ""
     use_asr_cache: bool = True
     need_word_time_stamp: bool = True
+    output_format: Optional[TranscribeOutputFormatEnum] = TranscribeOutputFormatEnum.SRT
     # Whisper Cpp 配置
     whisper_model: Optional[WhisperModelEnum] = None
     # Whisper API 配置

@@ -27,6 +27,7 @@ from ..core.entities import (
     TargetLanguageEnum,
     TranscribeModelEnum,
     TranscribeLanguageEnum,
+    TranscribeOutputFormatEnum,
     TranslatorServiceEnum,
     VideoQualityEnum,
     WhisperModelEnum,
@@ -144,6 +145,13 @@ class Config(QConfig):
         TranscribeModelEnum.BIJIAN,
         OptionsValidator(TranscribeModelEnum),
         EnumSerializer(TranscribeModelEnum),
+    )
+    transcribe_output_format = OptionsConfigItem(
+        "Transcribe",
+        "OutputFormat",
+        TranscribeOutputFormatEnum.SRT,
+        OptionsValidator(TranscribeOutputFormatEnum),
+        EnumSerializer(TranscribeOutputFormatEnum),
     )
     use_asr_cache = ConfigItem("Transcribe", "UseASRCache", True, BoolValidator())
     transcribe_language = OptionsConfigItem(

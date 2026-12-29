@@ -354,6 +354,8 @@ class ASRData:
 
         if save_path.endswith(".srt"):
             self.to_srt(save_path=save_path, layout=layout)
+        elif save_path.endswith(".vtt"):
+            self.to_vtt(save_path=save_path, layout=layout)
         elif save_path.endswith(".txt"):
             self.to_txt(save_path=save_path, layout=layout)
         elif save_path.endswith(".json"):
@@ -542,34 +544,43 @@ class ASRData:
                 f.write(ass_content)
         return ass_content
 
-    def to_vtt(self, save_path=None) -> str:
+    def to_vtt(self, save_path=None, layout: str = "原文在上") -> str:
         """转换为WebVTT字幕格式
 
         Args:
             save_path: 可选的保存路径
+            layout: 字幕布局,可选值["译文在上", "原文在上", "仅原文", "仅译文"]
 
         Returns:
             str: WebVTT格式的字幕内容
         """
-        raise NotImplementedError("WebVTT format is not supported")
-        # # WebVTT头部
-        # vtt_lines = ["WEBVTT\n"]
+        vtt_lines = ["WEBVTT"]
+        for n, seg in enumerate(self.segments, 1):
+            original = seg.text
+            translated = seg.translated_text
 
-        # for n, seg in enumerate(self.segments, 1):
-        #     # 转换时间戳格式从毫秒到 HH:MM:SS.mmm
-        #     start_time = seg._ms_to_srt_time(seg.start_time).replace(",", ".")
-        #     end_time = seg._ms_to_srt_time(seg.end_time).replace(",", ".")
+            if layout == "原文在上":
+                text = f"{original}\n{translated}" if translated else original
+            elif layout == "译文在上":
+                text = f"{translated}\n{original}" if translated else original
+            elif layout == "仅原文":
+                text = original
+            elif layout == "仅译文":
+                text = translated if translated else original
+            else:
+                text = seg.transcript
 
-        #     # 添加序号（可选）和时间戳
-        #     vtt_lines.append(f"{n}\n{start_time} --> {end_time}\n{seg.transcript}\n")
+            timestamp = seg.to_srt_ts().replace(",", ".")
+            vtt_lines.append(f"{n}\n{timestamp}\n{text}")
 
-        # vtt_text = "\n".join(vtt_lines)
+        vtt_text = "\n\n".join(vtt_lines) + "\n"
 
-        # if save_path:
-        #     with open(save_path, "w", encoding="utf-8") as f:
-        #         f.write(vtt_text)
+        if save_path:
+            save_path = handle_long_path(save_path)
+            with open(save_path, "w", encoding="utf-8") as f:
+                f.write(vtt_text)
 
-        # return vtt_text
+        return vtt_text
 
     def merge_segments(self, start_index: int, end_index: int, merged_text: str = None):
         """合并从 start_index 到 end_index 的段（包含）。"""

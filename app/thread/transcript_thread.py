@@ -6,7 +6,11 @@ from pathlib import Path
 from PyQt5.QtCore import QThread, pyqtSignal
 
 from app.core.bk_asr import transcribe
-from app.core.entities import TranscribeTask, TranscribeModelEnum
+from app.core.entities import (
+    TranscribeOutputFormatEnum,
+    TranscribeTask,
+    TranscribeModelEnum,
+)
 from app.core.utils.logger import setup_logger
 from app.core.utils.video_utils import video2audio
 from app.core.storage.cache_manager import ServiceUsageManager
@@ -14,6 +18,24 @@ from app.core.storage.database import DatabaseManager
 from app.config import CACHE_PATH
 
 logger = setup_logger("transcript_thread")
+
+
+def _get_output_formats(
+    output_format: TranscribeOutputFormatEnum, need_next_task: bool
+) -> list:
+    """根据配置返回需要导出的字幕格式（去重并保持顺序）"""
+    if output_format is None:
+        output_format = TranscribeOutputFormatEnum.SRT
+
+    if output_format == TranscribeOutputFormatEnum.ALL:
+        formats = ["srt", "ass", "vtt", "txt"]
+    else:
+        formats = [output_format.value.lower()]
+
+    if need_next_task:
+        formats.append("srt")
+
+    return list(dict.fromkeys(formats))
 
 
 class TranscriptThread(QThread):
@@ -117,11 +139,18 @@ class TranscriptThread(QThread):
             ]:
                 self.service_manager.increment_usage("asr", self.MAX_DAILY_ASR_CALLS)
 
-            # 保存字幕文件
+            # 保存字幕文件（根据配置的输出格式）
             output_path = Path(self.task.output_path)
             output_path.parent.mkdir(parents=True, exist_ok=True)
-            asr_data.to_srt(save_path=str(output_path))
-            logger.info("字幕文件已保存到: %s", str(output_path))
+            base_path = output_path.with_suffix("")
+            formats = _get_output_formats(
+                self.task.transcribe_config.output_format,
+                self.task.need_next_task,
+            )
+            for fmt in formats:
+                save_path = str(base_path.with_suffix(f".{fmt}"))
+                asr_data.save(save_path)
+                logger.info("%s 字幕文件已保存到: %s", fmt.upper(), save_path)
 
             self.progress.emit(100, self.tr("转录完成"))
             self.finished.emit(self.task)

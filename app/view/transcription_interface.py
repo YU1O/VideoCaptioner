@@ -36,6 +36,7 @@ from qfluentwidgets import (
 
 from app.common.config import cfg
 from app.common.signal_bus import signalBus
+from app.components.TranscriptionSettingDialog import TranscriptionSettingDialog
 from app.components.transcription_setting_card import TranscriptionSettingCard
 from app.config import RESOURCE_PATH
 from app.core.entities import (
@@ -392,7 +393,19 @@ class TranscriptionInterface(QWidget):
         self.model_button.setMenu(self.model_menu)
         self.command_bar.addWidget(self.model_button)
 
+        self.command_bar.addSeparator()
+
+        # 添加输出设置按钮
+        self.output_settings_action = Action(FluentIcon.SAVE, self.tr("输出设置"))
+        self.output_settings_action.triggered.connect(self._show_output_settings)
+        self.command_bar.addAction(self.output_settings_action)
+
         self.main_layout.addWidget(self.command_bar)
+
+    def _show_output_settings(self):
+        """显示转录输出格式设置对话框"""
+        dialog = TranscriptionSettingDialog(self.window())
+        dialog.exec_()
 
     def _setup_signals(self):
         """设置信号连接"""
