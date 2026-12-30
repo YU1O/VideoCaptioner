@@ -273,13 +273,13 @@ class PaddleBridgeTests(unittest.TestCase):
             root = Path(tmp)
             (root / "bridge.py").write_text(script, encoding="utf-8")
             engine = PaddleOcrBridgeEngine(
-                home=root, device="cpu", python_exe=sys.executable, lang="japan"
+                home=root, device="cpu", python_exe=sys.executable, lang="korean"
             )
             try:
                 engine.warmup()
                 lines = engine.recognize(np.zeros((80, 200, 3), np.uint8))
                 self.assertEqual(len(lines), 1)
-                self.assertEqual(lines[0].text, "测试字幕-japan")
+                self.assertEqual(lines[0].text, "测试字幕-korean")
                 self.assertAlmostEqual(lines[0].score, 0.97)
                 self.assertEqual(lines[0].bbox, (10.0, 20.0, 110.0, 60.0))
                 self.assertEqual(engine.detect(np.zeros((80, 200, 3), np.uint8)), [(10.0, 20.0, 110.0, 60.0)])

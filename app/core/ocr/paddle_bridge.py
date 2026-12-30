@@ -29,13 +29,10 @@ logger = setup_logger("ocr_paddle_bridge")
 
 DEFAULT_DEVICE = "gpu:0"
 DEFAULT_LANG = "ch"
-OCR_LANGUAGES = ("ch", "chinese_cht", "en", "japan", "korean")
+OCR_LANGUAGES = ("ch", "korean")
 OCR_LANGUAGE_LABELS = {
-    "ch": "中文 / 英文 / 日文（默认）",
-    "chinese_cht": "繁体中文",
-    "en": "英文",
-    "japan": "日文",
-    "korean": "韩文",
+    "ch": "中文 / 英文 / 日文（PP-OCRv6）",
+    "korean": "韩文（PP-OCRv5）",
 }
 _NO_WINDOW_FLAGS = (
     getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -88,8 +85,8 @@ class PaddleOcrBridgeEngine(OcrEngine):
     """JSON-lines 桥接模式的 PP-OCRv6 引擎。
 
     - ``device``：``gpu:0`` 或 ``cpu``（与 Paddle-OCR bridge.py 一致）。
-    - ``lang``：PP-OCR 语言模型代码，默认 ``ch``（中英）；支持
-      ``chinese_cht``、``en``、``japan``、``korean``。
+    - ``lang``：PP-OCR 语言模型代码，默认 ``ch``（PP-OCRv6，中/英/日文，
+      含繁体中文）；``korean`` 使用 PP-OCRv5 模型。
     - 同一实例内串行请求；第一次请求才真正加载模型。
     """
 

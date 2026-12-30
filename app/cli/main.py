@@ -1027,8 +1027,8 @@ def build_parser():
     )
     p.add_argument(
         "--ocr-lang",
-        choices=["ch", "chinese_cht", "en", "japan", "korean"],
-        help="OCR 语言模型（默认沿用应用设置，ch=中英）",
+        choices=["ch", "korean"],
+        help="OCR 语言模型（默认沿用应用设置，ch=PP-OCRv6 中/英/日文，korean=PP-OCRv5 韩文）",
     )
     p.add_argument(
         "--paddle-ocr-dir",

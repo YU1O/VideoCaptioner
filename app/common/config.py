@@ -410,7 +410,7 @@ class Config(QConfig):
         "Hardsub",
         "PaddleOcrLang",
         "ch",
-        OptionsValidator(["ch", "chinese_cht", "en", "japan", "korean"]),
+        OptionsValidator(["ch", "korean"]),
     )
 
     # ------------------- 更新配置 -------------------
