@@ -1,9 +1,9 @@
-﻿requests
+﻿requests>=2.34.2
 openai
 retry
 PyQt5
 PyQt-Fluent-Widgets
-yt_dlp
+yt-dlp>=2026.6.9
 modelscope
 psutil
 sqlalchemy

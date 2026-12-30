@@ -98,6 +98,31 @@ class FakeDownloadThread:
         return str(video), str(subtitle), None, {}
 
 
+class FakeMediaDownloader:
+    instances = []
+
+    def __init__(self, url, target_dir, **kwargs):
+        self.url = url
+        self.target_dir = target_dir
+        self.kwargs = kwargs
+        self.download_args = {
+            "need_subtitle": kwargs["need_subtitle"],
+            "need_thumbnail": kwargs["need_thumbnail"],
+        }
+        type(self).instances.append(self)
+
+    def run(self):
+        self.kwargs["on_progress"](50, "下载中")
+        root = Path(self.target_dir) / "标题"
+        root.mkdir(parents=True, exist_ok=True)
+        video = root / "video.mp4"
+        subtitle = root / "subtitle" / "sub.srt"
+        subtitle.parent.mkdir(parents=True, exist_ok=True)
+        video.write_bytes(b"v")
+        subtitle.write_text("s", encoding="utf-8")
+        return str(video), str(subtitle), None, {}
+
+
 def _fake_loader(module_name, class_name):
     mapping = {
         ("app.thread.transcript_thread", "TranscriptThread"): FakeTranscriptThread,
@@ -118,6 +143,7 @@ class CliTests(unittest.TestCase):
             FakeSubtitleThread,
             FakeSynthesisThread,
             FakeDownloadThread,
+            FakeMediaDownloader,
         ):
             cls.instances.clear()
         self.tmp = tempfile.TemporaryDirectory()
@@ -453,15 +479,17 @@ class CliTests(unittest.TestCase):
 
     def test_download_command(self):
         dl_dir = self.root / "downloads"
-        with patch.object(cli_main, "_load_thread", side_effect=_fake_loader):
+        with patch(
+            "app.core.download.media.MediaDownloader", FakeMediaDownloader
+        ) as downloader_cls:
             code, stdout, stderr = self._run(
                 ["download", "https://example.com/video", "-o", str(dl_dir)]
             )
         self.assertEqual(code, 0, stderr)
-        self.assertEqual(len(FakeDownloadThread.instances), 1)
-        instance = FakeDownloadThread.instances[0]
+        self.assertEqual(len(FakeMediaDownloader.instances), 1)
+        instance = FakeMediaDownloader.instances[0]
         self.assertEqual(instance.url, "https://example.com/video")
-        self.assertEqual(Path(instance.work_dir), dl_dir.resolve())
+        self.assertEqual(Path(instance.target_dir), dl_dir.resolve())
         self.assertEqual(
             instance.download_args,
             {"need_subtitle": True, "need_thumbnail": False},

@@ -389,3 +389,12 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
 - 抽帧改为后台线程预读 + 有界队列，让 ffmpeg 解码与 OCR 重叠（本地 12 秒 1080p 合成片热跑约 3.15s→2.9s）；实测 CUDA/D3D11 硬解因下载回 CPU 更慢（0.40–0.63s vs 软件 0.30s）未采用；双 OCR 桥接进程并发 40 帧 OCR 约 2.68s→1.79s（约 1.5 倍，额外约 1GB 内存/份）保留为后续可选方案，默认仍单进程。
 - 识别语言下拉精简为“中文 / 英文 / 日文（PP-OCRv6）”（含繁体中文）和“韩文（PP-OCRv5）”两项；移除启动时自动版本检查及新版本/公告弹窗。
 - 硬字幕提取新增 OCR 并发进程（`1` / `2`，默认 `2`）：识别阶段按批次把 OCR 帧分发到两个独立的 Paddle-OCR 桥接进程并发处理，再按原始帧顺序合并时间轴；单文件页、批量硬字幕提取和 CLI `--ocr-workers` 均支持。
+
+## 2026-12-31 下载引擎回迁与运行时依赖升级
+
+- 安装版运行时升级：`yt-dlp` 2025.1.26 → 2026.12.12、`requests` 2.32.3 → 2.34.2、`urllib3` 2.2.3 → 2.8.1、`certifi` 2024.8.30 → 2026.11.20；`requirements.txt` 补充 `yt-dlp>=2026.6.9` 与 `requests>=2.34.2`。Python 运行时保持 3.13.15，其余界面/SDK 大版本未动。
+- 选择移植上游 `a566009` / `v2.0.0` 的下载核心（不搬运行时依赖安装体系）：
+  - 新增 `app\core\download\net.py`：按站分流代理（B 站强制直连、其他站点沿用系统代理）、`cookies.txt` 失效时按本机 Chrome/Edge/Brave/Firefox/Safari 登录态回退并记住上次成功浏览器、ANSI 清理与友好错误提示。
+  - 新增 `app\core\download\media.py`：无 Qt 的 `MediaDownloader`，承载 yt-dlp 下载、TED 403 改 HLS、YouTube 403 改 android 播放端、B 站匿名 buvid 与 API 回退、字幕直链按站代理重下；保留本地按标题建子目录、`subtitle/【下载字幕】` 布局和四元组返回契约。
+  - `app\thread\video_download_thread.py` 改为仅做 Qt 信号转发；CLI `download` 直接调用核心引擎，与界面共用同一实现。
+- 测试与验证：`tests\test_download.py` 扩展至 27 项（代理分流、浏览器登录态阶梯、友好报错、站点回退、核心引擎），全量测试同步执行；同步安装版后验证运行时导入与真实下载/解析。

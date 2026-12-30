@@ -2,18 +2,19 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.download import bilibili
-from app.thread.video_download_thread import (
-    VideoDownloadThread,
+from app.core.download import bilibili, media, net
+from app.core.download.media import (
+    MediaDownloader,
     find_downloaded_subtitle,
     get_subtitle_download_link,
     is_bilibili_fallback_error,
+    sanitize_filename,
 )
+from app.thread.video_download_thread import VideoDownloadThread
 
 
 class FakeHttpResponse:
@@ -59,6 +60,8 @@ class FakeSession:
         self.responses = list(responses)
         self.calls = []
         self.closed = False
+        self.proxies = {}
+        self.trust_env = True
 
     def get(self, url, **kwargs):
         self.calls.append((url, kwargs))
@@ -81,6 +84,11 @@ class BilibiliHelperTest(unittest.TestCase):
         self.assertTrue(is_bilibili_fallback_error(RuntimeError("HTTP Error 412")))
         self.assertTrue(is_bilibili_fallback_error(RuntimeError("HTTP Error 403")))
         self.assertFalse(is_bilibili_fallback_error(RuntimeError("network timeout")))
+
+    def test_fallback_error_finds_wrapped_cause(self):
+        wrapped = RuntimeError("站点拒绝了请求")
+        wrapped.__cause__ = RuntimeError("HTTP Error 412: Precondition Failed")
+        self.assertTrue(is_bilibili_fallback_error(wrapped))
 
     def test_resolve_video_ref_bv_av_and_page(self):
         session = FakeSession([FakeHttpResponse()])
@@ -257,56 +265,340 @@ class SubtitleResolutionTest(unittest.TestCase):
         )
         self.assertIsNone(get_subtitle_download_link(info, None))
 
-    def test_ytdlp_options_include_stability_and_subtitle_flags(self):
-        thread = VideoDownloadThread(
-            "https://example.com/video", tempfile.gettempdir()
-        )
-        opts = thread._build_ydl_opts(True, True)
-        self.assertTrue(opts["noplaylist"])
-        self.assertEqual(opts["socket_timeout"], 30)
-        self.assertEqual(opts["retries"], 5)
-        self.assertEqual(opts["fragment_retries"], 5)
-        self.assertTrue(opts["writesubtitles"])
-        self.assertTrue(opts["writeautomaticsub"])
-        self.assertTrue(opts["postprocessor_hooks"])
 
-    def test_bilibili_412_error_triggers_api_fallback(self):
-        thread = VideoDownloadThread(
+class DownloadNetTest(unittest.TestCase):
+    def test_friendly_errors_and_ansi(self):
+        friendly = net.friendly_download_error(
+            "https://example.com/v",
+            "\x1b[0;31mERROR:\x1b[0m something exploded badly",
+        )
+        self.assertNotIn("\x1b", friendly)
+        self.assertNotIn("[0;31m", friendly)
+        self.assertEqual(net.strip_ansi("\x1b[0;31mERROR:\x1b[0m boom"), "ERROR: boom")
+        self.assertIn(
+            "不存在",
+            net.friendly_download_error(
+                "https://example.com/v", "HTTP Error 404: File not found"
+            ),
+        )
+        self.assertIn(
+            "登录验证",
+            net.friendly_download_error(
+                "https://youtube.com/watch?v=x", "Sign in to confirm you're not a bot"
+            ),
+        )
+
+    def test_detect_browsers_and_promote_last_good(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profiles = {
+                "chrome": (str(Path(tmp) / "chrome"),),
+                "firefox": (str(Path(tmp) / "nope"),),
+            }
+            (Path(tmp) / "chrome").mkdir()
+            with patch.object(net, "_BROWSER_PROFILES", profiles), patch.object(
+                net, "_last_good_browser", None
+            ):
+                self.assertEqual(net.detect_cookie_browsers(), ["chrome"])
+            with patch.object(
+                net,
+                "_BROWSER_PROFILES",
+                {"chrome": (str(tmp),), "edge": (str(tmp),)},
+            ), patch.object(net, "_last_good_browser", "edge"):
+                self.assertEqual(net.detect_cookie_browsers(), ["edge", "chrome"])
+
+    def test_cookie_error_detection(self):
+        self.assertTrue(
+            net.looks_like_cookie_error("HTTP Error 412 Precondition Failed")
+        )
+        self.assertTrue(net.looks_like_cookie_error("Sign in to confirm"))
+        self.assertFalse(net.looks_like_cookie_error("HTTP Error 404: File not found"))
+
+    def test_fallback_retries_browser_and_remembers_it(self):
+        attempts = []
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            net, "detect_cookie_browsers", lambda: ["chrome"]
+        ), patch.object(
+            net, "cookies_file", lambda: Path(tmp) / "none.txt"
+        ), patch.object(net, "_last_good_browser", None):
+            def attempt(browser):
+                attempts.append(browser)
+                if browser is None:
+                    raise RuntimeError("HTTP Error 412 Precondition Failed")
+                return "title"
+
+            result, used = net.run_with_browser_cookie_fallback(
+                "https://www.bilibili.com/video/BVx", attempt
+            )
+            self.assertEqual(attempts, [None, "chrome"])
+            self.assertEqual(result, "title")
+            self.assertEqual(used, "Chrome")
+            self.assertEqual(net._last_good_browser, "chrome")
+
+    def test_all_browsers_fail_actionable_message(self):
+        notified = []
+        with tempfile.TemporaryDirectory() as tmp:
+            cookies = Path(tmp) / "cookies.txt"
+            cookies.write_text("# Netscape HTTP Cookie File\n")
+            with patch.object(
+                net, "detect_cookie_browsers", lambda: ["chrome", "edge"]
+            ), patch.object(net, "cookies_file", lambda: cookies):
+                def attempt(browser):
+                    raise RuntimeError("HTTP Error 412 Precondition Failed")
+
+                with self.assertRaises(RuntimeError) as ctx:
+                    net.run_with_browser_cookie_fallback(
+                        "https://www.bilibili.com/video/BVx",
+                        attempt,
+                        on_attempt=notified.append,
+                    )
+        message = str(ctx.exception)
+        self.assertIn("已用 Chrome、Edge 登录态重试仍被拒绝", message)
+        self.assertIn("已失效", message)
+        self.assertEqual(notified, ["Chrome", "Edge"])
+
+    def test_cookie_error_without_browsers_mentions_export(self):
+        with patch.object(net, "detect_cookie_browsers", lambda: []):
+            with self.assertRaises(RuntimeError) as ctx:
+                net.run_with_browser_cookie_fallback(
+                    "https://example.com/v",
+                    lambda browser: (_ for _ in ()).throw(
+                        RuntimeError("Sign in required")
+                    ),
+                )
+        self.assertIn("导出 cookies.txt", str(ctx.exception))
+
+    def test_cancel_exception_propagates(self):
+        class Cancelled(Exception):
+            pass
+
+        def cancel_check():
+            raise Cancelled
+
+        with patch.object(net, "detect_cookie_browsers", lambda: ["chrome"]):
+            with self.assertRaises(Cancelled):
+                net.run_with_browser_cookie_fallback(
+                    "https://example.com/v",
+                    lambda browser: (_ for _ in ()).throw(RuntimeError("HTTP Error 412")),
+                    cancel_check=cancel_check,
+                )
+
+
+def _fake_ydl(behaviors: dict):
+    class FakeYoutubeDL:
+        instances: list = []
+
+        def __init__(self, params):
+            self.params = params
+            FakeYoutubeDL.instances.append(self)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def extract_info(self, url, download=False):
+            return behaviors["extract_info"](self, url)
+
+        def process_info(self, info):
+            home = Path(self.params["paths"]["home"])
+            home.mkdir(parents=True, exist_ok=True)
+            (home / f"{info['title']}.mp4").write_bytes(b"video")
+            if self.params.get("writethumbnail"):
+                (home / "thumbnail.jpg").write_bytes(b"thumb")
+
+        def prepare_filename(self, info):
+            return str(Path(self.params["paths"]["home"]) / f"{info['title']}.mp4")
+
+    return FakeYoutubeDL
+
+
+class MediaDownloaderTest(unittest.TestCase):
+    def test_sanitize_filename(self):
+        self.assertEqual(sanitize_filename('a<b>:c"/d'), "a_b__c__d")
+        self.assertEqual(sanitize_filename("CON.mp4"), "CON.mp4_")
+        self.assertEqual(sanitize_filename("a\x00b\x19c\x1ad\x1fe"), "abcde")
+        self.assertEqual(sanitize_filename("  .."), "default_filename")
+
+    def test_options_and_site_proxy(self):
+        captured = []
+
+        def extract_info(ydl, url):
+            captured.append(dict(ydl.params))
+            return {"title": "T", "ext": "mp4"}
+
+        fake = _fake_ydl({"extract_info": extract_info})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            media.yt_dlp, "YoutubeDL", fake
+        ), patch.object(
+            media.net, "system_proxy", lambda: "http://127.0.0.1:7890"
+        ), patch.object(
+            media.net, "cookies_file", lambda: Path(tmp) / "none.txt"
+        ), patch.object(media.net, "inject_bilibili_buvid", lambda ydl: None):
+            video, subtitle, thumb, info = MediaDownloader(
+                "https://www.youtube.com/watch?v=x", tmp, need_thumbnail=True
+            ).run()
+            self.assertTrue(Path(video).exists())
+            self.assertEqual(Path(video).name, "T.mp4")
+            self.assertTrue(thumb and Path(thumb).exists())
+            self.assertIsNone(subtitle)
+            opts = captured[0]
+            self.assertEqual(opts["proxy"], "http://127.0.0.1:7890")
+            self.assertTrue(opts["noplaylist"])
+            self.assertEqual(opts["socket_timeout"], 30)
+            self.assertEqual(opts["retries"], 5)
+            self.assertEqual(opts["fragment_retries"], 5)
+            self.assertTrue(opts["writesubtitles"])
+            self.assertTrue(opts["writeautomaticsub"])
+            self.assertTrue(opts["postprocessor_hooks"])
+
+    def test_bilibili_forces_direct_proxy(self):
+        captured = []
+
+        def extract_info(ydl, url):
+            captured.append(dict(ydl.params))
+            return {"title": "BV Test", "ext": "mp4"}
+
+        fake = _fake_ydl({"extract_info": extract_info})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            media.yt_dlp, "YoutubeDL", fake
+        ), patch.object(
+            media.net, "system_proxy", lambda: "http://127.0.0.1:7890"
+        ), patch.object(
+            media.net, "cookies_file", lambda: Path(tmp) / "none.txt"
+        ), patch.object(media.net, "inject_bilibili_buvid", lambda ydl: None):
+            MediaDownloader("https://www.bilibili.com/video/BVx", tmp).run()
+            self.assertEqual(captured[0]["proxy"], "")
+
+    def test_ted_403_retries_with_hls(self):
+        used_formats = []
+
+        def extract_info(ydl, url):
+            used_formats.append(ydl.params["format"])
+            if "[ext=mp4]" in ydl.params["format"]:
+                raise Exception("HTTP Error 403: Forbidden")
+            return {"title": "TED Test", "ext": "mp4"}
+
+        fake = _fake_ydl({"extract_info": extract_info})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            media.yt_dlp, "YoutubeDL", fake
+        ), patch.object(media.net, "cookies_file", lambda: Path(tmp) / "none.txt"):
+            video, _, _, _ = MediaDownloader(
+                "https://www.ted.com/talks/example", tmp
+            ).run()
+            self.assertTrue(Path(video).exists())
+            self.assertEqual(used_formats, [media._DEFAULT_FORMAT, media._HLS_FORMAT])
+
+    def test_youtube_403_falls_back_to_android_client(self):
+        clients = []
+
+        def extract_info(ydl, url):
+            clients.append(
+                (ydl.params.get("extractor_args") or {})
+                .get("youtube", {})
+                .get("player_client")
+            )
+            if ydl.params.get("extractor_args") is None:
+                raise Exception(
+                    "unable to download video data: HTTP Error 403: Forbidden"
+                )
+            return {"title": "YT", "ext": "mp4"}
+
+        fake = _fake_ydl({"extract_info": extract_info})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            media.yt_dlp, "YoutubeDL", fake
+        ), patch.object(media.net, "cookies_file", lambda: Path(tmp) / "none.txt"):
+            video, _, _, _ = MediaDownloader(
+                "https://www.youtube.com/watch?v=x", tmp
+            ).run()
+            self.assertTrue(Path(video).exists())
+            self.assertEqual(clients, [None, ["android", "web_safari"]])
+
+    def test_412_falls_back_to_browser_cookies(self):
+        attempts = []
+
+        def extract_info(ydl, url):
+            attempts.append(ydl.params.get("cookiesfrombrowser"))
+            if ydl.params.get("cookiesfrombrowser") is None:
+                raise Exception("BiliBili: HTTP Error 412 Precondition Failed")
+            return {"title": "BV Test", "ext": "mp4"}
+
+        fake = _fake_ydl({"extract_info": extract_info})
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            media.yt_dlp, "YoutubeDL", fake
+        ), patch.object(
+            media.net, "detect_cookie_browsers", lambda: ["chrome"]
+        ), patch.object(
+            media.net, "cookies_file", lambda: Path(tmp) / "no.txt"
+        ), patch.object(net, "_last_good_browser", None), patch.object(
+            media.net, "inject_bilibili_buvid", lambda ydl: None
+        ):
+            video, _, _, _ = MediaDownloader(
+                "https://www.bilibili.com/video/BVx", tmp
+            ).run()
+            self.assertTrue(Path(video).exists())
+            self.assertEqual(attempts, [None, ("chrome",)])
+
+    def test_bilibili_412_triggers_api_fallback(self):
+        inner = RuntimeError("HTTP Error 412: Precondition Failed")
+        wrapped = RuntimeError("站点拒绝了请求")
+        wrapped.__cause__ = inner
+        downloader = MediaDownloader(
             "https://www.bilibili.com/video/BV1xx411c7mD",
             tempfile.gettempdir(),
         )
         fallback_result = ("video.mp4", None, None, {"title": "fallback"})
-        with (
-            patch.object(
-                thread,
-                "_download_ytdlp",
-                side_effect=RuntimeError("HTTP Error 412: Precondition Failed"),
-            ),
-            patch.object(
-                thread,
-                "_download_bilibili_fallback",
-                return_value=fallback_result,
-            ) as fallback,
-        ):
-            result = thread.download()
-        self.assertEqual(result, fallback_result)
-        fallback.assert_called_once()
+        with patch.object(
+            media.net, "run_with_browser_cookie_fallback", side_effect=wrapped
+        ), patch.object(
+            downloader,
+            "_download_bilibili_fallback",
+            return_value=fallback_result,
+        ) as fallback:
+            self.assertEqual(downloader.run(), fallback_result)
+            fallback.assert_called_once()
 
     def test_non_bilibili_error_does_not_fallback(self):
-        thread = VideoDownloadThread(
-            "https://example.com/video", tempfile.gettempdir()
-        )
-        with (
-            patch.object(
-                thread,
-                "_download_ytdlp",
-                side_effect=RuntimeError("HTTP Error 412"),
-            ),
-            patch.object(thread, "_download_bilibili_fallback") as fallback,
-        ):
+        downloader = MediaDownloader("https://example.com/video", tempfile.gettempdir())
+        with patch.object(
+            media.net,
+            "run_with_browser_cookie_fallback",
+            side_effect=RuntimeError("HTTP Error 412"),
+        ), patch.object(downloader, "_download_bilibili_fallback") as fallback:
             with self.assertRaises(RuntimeError):
-                thread.download()
-        fallback.assert_not_called()
+                downloader.run()
+            fallback.assert_not_called()
+
+    def test_playlist_first_entry_and_live_rejected(self):
+        fake = _fake_ydl(
+            {
+                "extract_info": lambda ydl, url: (
+                    {"_type": "playlist", "entries": [{"title": "One", "ext": "mp4"}]}
+                    if "list" in url
+                    else {"title": "Live", "is_live": True}
+                )
+            }
+        )
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            media.yt_dlp, "YoutubeDL", fake
+        ), patch.object(media.net, "cookies_file", lambda: Path(tmp) / "none.txt"):
+            video, _, _, _ = MediaDownloader(
+                "https://example.com/list", tmp
+            ).run()
+            self.assertTrue(video.endswith("One.mp4"))
+            with self.assertRaises(RuntimeError):
+                MediaDownloader("https://example.com/live", tmp).run()
+
+    def test_thread_delegates_to_core_engine(self):
+        fake_result = ("video.mp4", "sub.srt", None, {"title": "x"})
+        thread = VideoDownloadThread("https://example.com/v", tempfile.gettempdir())
+        with patch("app.thread.video_download_thread.MediaDownloader") as cls:
+            cls.return_value.run.return_value = fake_result
+            self.assertEqual(thread.download(need_subtitle=False), fake_result)
+            cls.assert_called_once()
+            args, kwargs = cls.call_args
+            self.assertEqual(args[0], "https://example.com/v")
+            self.assertFalse(kwargs["need_subtitle"])
 
 
 if __name__ == "__main__":

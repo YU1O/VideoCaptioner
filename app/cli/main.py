@@ -649,16 +649,17 @@ def _cmd_process(args) -> int:
 def _cmd_download(args) -> int:
     cfg = _load_cfg()
     output_dir = _resolve_output_dir(args.output, cfg.work_dir.value)
-    thread_cls = _load_thread(
-        "app.thread.video_download_thread", "VideoDownloadThread"
+    from app.core.download.media import MediaDownloader
+
+    downloader = MediaDownloader(
+        args.url,
+        str(output_dir),
+        need_subtitle=not args.no_subtitle,
+        need_thumbnail=args.thumbnail,
+        on_progress=_make_progress_printer(),
     )
-    thread = thread_cls(args.url, str(output_dir))
-    thread.progress.connect(_make_progress_printer())
     try:
-        video_path, subtitle_path, thumbnail_path, _ = thread.download(
-            need_subtitle=not args.no_subtitle,
-            need_thumbnail=args.thumbnail,
-        )
+        video_path, subtitle_path, thumbnail_path, _ = downloader.run()
     except Exception as exc:
         raise CliError(f"下载失败: {exc}") from exc
     if not video_path:
