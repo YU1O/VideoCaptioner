@@ -1,6 +1,7 @@
 import json
 import math
 import re
+from difflib import SequenceMatcher
 from pathlib import Path
 from typing import List, Tuple
 import os
@@ -163,6 +164,21 @@ def _is_different_language(first: str, second: str) -> bool:
     ):
         return first_lang != "latin" and second_lang != "latin"
     return True
+
+
+def _is_same_language_revision(first: str, second: str) -> bool:
+    """判断同语种的两行字幕是否像原文与校订稿的平行双轨。
+
+    普通换行的两行字幕通常语义连续、差异较大；而同一句子的校订稿
+    在忽略标点/空白后仍然高度相似。
+    """
+    first_clean = "".join(ch.casefold() for ch in first if ch.isalnum())
+    second_clean = "".join(ch.casefold() for ch in second if ch.isalnum())
+    if not first_clean or not second_clean:
+        return False
+    return (
+        SequenceMatcher(None, first_clean, second_clean).ratio() >= 0.55
+    )
 
 
 class ASRDataSeg:
@@ -584,6 +600,26 @@ class ASRData:
 
         return vtt_text
 
+    def resolve_layout_from_file(self, layout):
+        """把来自字幕文件的平行双轨数据按文件行序渲染。
+
+        SRT/VTT/ASS 文件的双语行序已经在字幕导出时确定（第 1 行在上）。
+        从文件读回后，``text`` / ``translated_text`` 退化为“第 1 行 / 第 2 行”
+        的位置语义；如果合成阶段再套用“译文在上”，会把已排好的双语行
+        二次翻转。因此有译文且布局为“译文在上”时，归一为“原文在上”
+        （即保持文件第 1 行在上）。
+        """
+        layout_value = getattr(layout, "value", layout)
+        has_translation = any(
+            seg.translated_text and seg.translated_text.strip()
+            for seg in self.segments
+        )
+        if has_translation and layout_value == "译文在上":
+            if hasattr(layout, "value"):
+                return type(layout)("原文在上")
+            return "原文在上"
+        return layout
+
     def merge_segments(self, start_index: int, end_index: int, merged_text: str = None):
         """合并从 start_index 到 end_index 的段（包含）。"""
         if (
@@ -750,17 +786,20 @@ class ASRData:
                 parsed_blocks.append((start_time, end_time, text_lines))
 
         # 双语字幕通常每个字幕块有 2 行文本；允许少量单行/多行块混入，
-        # 只要可判断的 2 行块中至少 70% 是不同语言，就按双语字幕处理。
+        # 只要可判断的 2 行块中至少 70% 是不同语言或同语种校订稿，
+        # 就按平行双轨字幕处理。
         pair_votes = []
         for _, _, text_lines in parsed_blocks:
             if len(text_lines) != 2:
                 continue
             first_lang = _detect_language_hint(text_lines[0])
             second_lang = _detect_language_hint(text_lines[1])
-            if first_lang and second_lang:
-                pair_votes.append(
-                    _is_different_language(text_lines[0], text_lines[1])
-                )
+            if not (first_lang and second_lang):
+                continue
+            pair_votes.append(
+                _is_different_language(text_lines[0], text_lines[1])
+                or _is_same_language_revision(text_lines[0], text_lines[1])
+            )
 
         has_translated_subtitle = (
             len(pair_votes) > 0 and sum(pair_votes) / len(pair_votes) >= 0.7

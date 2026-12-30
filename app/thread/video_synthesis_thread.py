@@ -50,12 +50,15 @@ class VideoSynthesisThread(QThread):
 
             if not soft_subtitle and use_subtitle_style:
                 asr_data = ASRData.from_subtitle_file(subtitle_file)
+                render_layout = asr_data.resolve_layout_from_file(
+                    config.subtitle_layout
+                )
                 add_subtitles_with_style(
                     video_path=video_file,
                     asr_data=asr_data,
                     output_path=output_path,
                     render_mode=config.render_mode,
-                    subtitle_layout=config.subtitle_layout,
+                    subtitle_layout=render_layout,
                     ass_style=config.ass_style,
                     rounded_style=config.rounded_style,
                     crf=crf,

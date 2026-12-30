@@ -6,6 +6,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.bk_asr.asr_data import ASRData, ASRDataSeg
+from app.core.entities import SubtitleLayoutEnum
 
 
 def make_srt(*cues):
@@ -91,16 +92,53 @@ class FromSrtBilingualTest(unittest.TestCase):
 
     def test_monolingual_multiline_chinese_preserved(self):
         srt = make_srt(
-            ("00:00:01,000", "00:00:02,000", ["这是第一行", "这是第二行"]),
-            ("00:00:03,000", "00:00:04,000", ["字幕继续", "仍然是中文"]),
+            ("00:00:01,000", "00:00:02,000", ["这是第一行字幕内容", "下面继续播放另一段内容"]),
+            ("00:00:03,000", "00:00:04,000", ["字幕继续往下显示", "然后进入下一句对白"]),
         )
 
         data = ASRData.from_srt(srt)
 
         self.assertEqual(len(data), 2)
-        self.assertEqual(data.segments[0].text, "这是第一行\n这是第二行")
+        self.assertEqual(
+            data.segments[0].text,
+            "这是第一行字幕内容\n下面继续播放另一段内容",
+        )
         self.assertEqual(data.segments[0].translated_text, "")
-        self.assertEqual(data.segments[1].text, "字幕继续\n仍然是中文")
+        self.assertEqual(
+            data.segments[1].text,
+            "字幕继续往下显示\n然后进入下一句对白",
+        )
+
+    def test_same_language_revisions_treated_as_parallel_tracks(self):
+        pairs = [
+            ("大家好", "大家好"),
+            ("虽不至于失明", "虽然不至于失明"),
+            (
+                "我父亲是教师希望我将来也能运用所学",
+                "我父亲是教师，希望我将来也能运用所学",
+            ),
+            (
+                "他们会有一些自卑不愿意接触社会",
+                "他们可能会感到自卑，不愿意接触社会",
+            ),
+        ]
+        srt = make_srt(
+            *[
+                (
+                    f"00:00:{i:02d},000",
+                    f"00:00:{i:02d},900",
+                    [source, revised],
+                )
+                for i, (source, revised) in enumerate(pairs, 1)
+            ]
+        )
+
+        data = ASRData.from_srt(srt)
+
+        self.assertEqual([seg.text for seg in data.segments], [p[0] for p in pairs])
+        self.assertEqual(
+            [seg.translated_text for seg in data.segments], [p[1] for p in pairs]
+        )
 
     def test_monolingual_multiline_english_preserved(self):
         srt = make_srt(
@@ -189,6 +227,49 @@ class FromSrtBilingualTest(unittest.TestCase):
         self.assertEqual(parsed.segments[0].start_time, 1000)
         self.assertEqual(parsed.segments[0].end_time, 2000)
         self.assertEqual(parsed.segments[0].text, "你好\nHello")
+
+
+class ResolveLayoutFromFileTest(unittest.TestCase):
+    def test_bilingual_translate_on_top_collapses_to_file_order(self):
+        data = ASRData([ASRDataSeg("你好", 0, 1000, "Hello")])
+        self.assertEqual(data.resolve_layout_from_file("译文在上"), "原文在上")
+        self.assertEqual(
+            data.resolve_layout_from_file(SubtitleLayoutEnum.TRANSLATE_ON_TOP),
+            SubtitleLayoutEnum.ORIGINAL_ON_TOP,
+        )
+
+    def test_bilingual_other_layouts_pass_through(self):
+        data = ASRData([ASRDataSeg("你好", 0, 1000, "Hello")])
+        self.assertEqual(data.resolve_layout_from_file("原文在上"), "原文在上")
+        self.assertEqual(data.resolve_layout_from_file("仅原文"), "仅原文")
+        self.assertEqual(data.resolve_layout_from_file("仅译文"), "仅译文")
+
+    def test_monolingual_passes_through(self):
+        data = ASRData([ASRDataSeg("你好", 0, 1000)])
+        self.assertEqual(data.resolve_layout_from_file("译文在上"), "译文在上")
+
+    def test_srt_round_trip_keeps_first_line_on_top_after_resolve(self):
+        srt = make_srt(
+            (
+                "00:00:01,000",
+                "00:00:02,000",
+                ["你好，世界", "Hello, world"],
+            )
+        )
+        data = ASRData.from_srt(srt)
+        ass_text = data.to_ass(
+            layout=data.resolve_layout_from_file("译文在上")
+        )
+        default_line = next(
+            line for line in ass_text.splitlines()
+            if line.startswith("Dialogue:") and ",Default," in line
+        )
+        secondary_line = next(
+            line for line in ass_text.splitlines()
+            if line.startswith("Dialogue:") and ",Secondary," in line
+        )
+        self.assertIn("你好，世界", default_line)
+        self.assertIn("Hello, world", secondary_line)
 
 
 if __name__ == "__main__":

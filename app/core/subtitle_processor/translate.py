@@ -13,6 +13,8 @@ import json
 from dataclasses import dataclass
 from functools import lru_cache
 import signal
+import threading
+import time
 import requests
 import re
 import html
@@ -68,6 +70,7 @@ class BaseTranslator(ABC):
         self.is_running = True
         self.update_callback = update_callback
         self.custom_prompt = custom_prompt
+        self.last_error = ""
         self._init_thread_pool()
         self.cache_manager = CacheManager(CACHE_PATH)
 
@@ -586,25 +589,125 @@ class GoogleTranslator(BaseTranslator):
                 )
                 if re_result:
                     translated_text = html.unescape(re_result[0])
-                    # 保存到缓存
-                    self.cache_manager.set_translation(
-                        text,
-                        translated_text,
-                        TranslatorType.GOOGLE.value,
-                        **cache_params,
-                    )
-                    result[idx] = translated_text
+                    if translated_text.strip():
+                        # 保存到缓存（空译文/错误结果不写入缓存）
+                        self.cache_manager.set_translation(
+                            text,
+                            translated_text,
+                            TranslatorType.GOOGLE.value,
+                            **cache_params,
+                        )
+                        result[idx] = translated_text
+                    else:
+                        result[idx] = "ERROR"
+                        logger.warning(f"Google翻译返回空结果: {idx}")
                 else:
                     result[idx] = "ERROR"
                     logger.warning(f"无法从Google翻译响应中提取翻译结果: {idx}")
             except Exception as e:
+                self.last_error = str(e)
                 logger.error(f"Google翻译失败 {idx}: {str(e)}")
                 result[idx] = "ERROR"
         return result
 
 
 class BingTranslator(BaseTranslator):
-    """必应翻译器"""
+    """必应免费翻译器。"""
+
+    _HOSTS = ("www.bing.com", "cn.bing.com")
+    _USER_AGENT = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+    )
+    _MAX_TEXT_LEN = 1000
+    _IG_RE = re.compile(r'IG:"([^"]+)"')
+    _IID_RE = re.compile(r'data-iid="([^"]+)"')
+    _ABUSE_RE = re.compile(
+        r"params_AbusePreventionHelper\s*=\s*(\[.*?\]);", re.DOTALL
+    )
+
+    class _BingSession:
+        """某个 Bing 站点的免费翻译会话（抓取并缓存凭证，过期自动刷新，线程安全）。"""
+
+        def __init__(self, session: requests.Session, timeout: int, host: str):
+            self.session = session
+            self.timeout = timeout
+            self.host = host
+            self.page = f"https://{host}/translator"
+            self.api = f"https://{host}/ttranslatev3?isVertical=1"
+            self._lock = threading.Lock()
+            self.ig = ""
+            self.iid = ""
+            self.key = ""
+            self.token = ""
+            self._expires_at = 0.0
+            self.refresh(force=True)
+
+        def refresh(self, force: bool = False) -> None:
+            with self._lock:
+                if not force and time.time() < self._expires_at - 5:
+                    return
+                resp = self.session.get(
+                    self.page,
+                    headers={"User-Agent": BingTranslator._USER_AGENT},
+                    timeout=self.timeout,
+                )
+                resp.raise_for_status()
+                html = resp.text
+                ig, iid, abuse = (
+                    BingTranslator._IG_RE.search(html),
+                    BingTranslator._IID_RE.search(html),
+                    BingTranslator._ABUSE_RE.search(html),
+                )
+                if not (ig and iid and abuse):
+                    raise RuntimeError(
+                        "无法从 Bing 翻译页解析会话凭证（页面结构可能已变或被风控）"
+                    )
+                key, token, expiry_ms = json.loads(abuse.group(1))[:3]
+                self.ig, self.iid = ig.group(1), iid.group(1)
+                self.key, self.token = str(key), str(token)
+                self._expires_at = time.time() + int(expiry_ms) / 1000.0
+
+        def translate_once(self, text: str, target_lang: str) -> Optional[str]:
+            """翻译单条文本；被风控/凭证失效时返回 None。"""
+            url = f"{self.api}&IG={self.ig}&IID={self.iid}"
+            resp = self.session.post(
+                url,
+                data={
+                    "fromLang": "auto-detect",
+                    "to": target_lang,
+                    "text": text[: BingTranslator._MAX_TEXT_LEN],
+                    "token": self.token,
+                    "key": self.key,
+                },
+                headers={
+                    "User-Agent": BingTranslator._USER_AGENT,
+                    "Referer": self.page,
+                },
+                timeout=self.timeout,
+            )
+            resp.raise_for_status()
+            if not resp.text.strip():
+                return None
+            payload = resp.json()
+            if isinstance(payload, list) and payload:
+                return payload[0]["translations"][0]["text"]
+            return None
+
+        def translate(self, text: str, target_lang: str) -> str:
+            """翻译单条文本，token 过期或被拒时刷新一次后重试。"""
+            for attempt in range(2):
+                self._ensure_fresh()
+                out = self.translate_once(text, target_lang)
+                if out is not None:
+                    return out
+                if attempt == 0:
+                    self.refresh(force=True)
+            raise RuntimeError("Bing 返回空响应（可能被风控或凭证失效）")
+
+        def _ensure_fresh(self) -> None:
+            if time.time() >= self._expires_at - 5:
+                self.refresh()
 
     def __init__(
         self,
@@ -624,13 +727,6 @@ class BingTranslator(BaseTranslator):
             update_callback=update_callback,
         )
         self.session = requests.Session()
-        self.auth_endpoint = "https://edge.microsoft.com/translate/auth"
-        self.translate_endpoint = (
-            "https://api-edge.cognitive.microsofttranslator.com/translate"
-        )
-        self.headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0",
-        }
         self.lang_map = {
             "简体中文": "zh-Hans",
             "繁体中文": "zh-Hant",
@@ -655,90 +751,57 @@ class BingTranslator(BaseTranslator):
         }
         self._init_session()
 
+    def _target_lang(self) -> str:
+        if self.target_language in self.lang_map.values():
+            return self.target_language
+        return self.lang_map.get(self.target_language, "zh-Hans")
+
     def _init_session(self):
-        """初始化会话，获取必要的token"""
-        try:
-            response = self.session.get(self.auth_endpoint, timeout=self.timeout)
-            response.raise_for_status()
-            self.auth_token = response.text
-            self.headers["authorization"] = f"Bearer {self.auth_token}"
-        except Exception as e:
-            logger.error(f"初始化必应翻译会话失败: {str(e)}")
-            raise RuntimeError(f"初始化必应翻译会话失败: {str(e)}")
+        """按候选站点各探一次，锁定第一个能返回有效结果的站点。"""
+        target_lang = self._target_lang()
+        last_error: Optional[str] = None
+        for host in self._HOSTS:
+            try:
+                candidate = self._BingSession(self.session, self.timeout, host)
+                if candidate.translate_once("hello", target_lang):
+                    self._bing = candidate
+                    logger.debug(f"Bing translator using host: {host}")
+                    return
+                last_error = f"{host} 返回空响应"
+            except Exception as e:
+                last_error = f"{host}: {e}"
+                logger.debug(f"Bing host {host} unavailable: {e}")
+        logger.error(f"初始化必应翻译会话失败: {last_error}")
+        raise RuntimeError(f"初始化必应翻译会话失败: {last_error}")
 
     def _translate_chunk(self, subtitle_chunk: Dict[str, str]) -> Dict[str, str]:
-        """翻译字幕块"""
+        """逐条翻译一个批次（并发由基类在 chunk 层提供）。"""
         result = {}
-        if self.target_language in self.lang_map.values():
-            target_lang = self.target_language
-        else:
-            target_lang = self.lang_map.get(self.target_language, "zh-Hans")
-
-        # 准备批量翻译的数据
-        texts_to_translate = []
-        idx_map = []
-
+        target_lang = self._target_lang()
         for idx, text in subtitle_chunk.items():
-            # 检查缓存
             cache_params = {"target_language": target_lang}
             cache_result = self.cache_manager.get_translation(
                 text, TranslatorType.BING.value, **cache_params
             )
-
             if cache_result:
                 result[idx] = cache_result
                 logger.debug(f"使用缓存的Bing翻译结果：{idx}")
-            else:
-                texts_to_translate.append({"Text": text[:5000]})  # 限制文本长度
-                idx_map.append(idx)
-
-        if texts_to_translate:
+                continue
             try:
-                params = {
-                    "to": target_lang,
-                    "api-version": "3.0",
-                    "includeSentenceLength": "true",
-                }
-
-                response = self.session.post(
-                    self.translate_endpoint,
-                    params=params,
-                    headers=self.headers,
-                    json=texts_to_translate,
-                    timeout=self.timeout,
+                translated_text = self._bing.translate(text, target_lang)
+                if not translated_text or not translated_text.strip():
+                    raise RuntimeError("Bing 返回空翻译")
+                self.cache_manager.set_translation(
+                    text,
+                    translated_text,
+                    TranslatorType.BING.value,
+                    **cache_params,
                 )
-                response.raise_for_status()
-                translations = response.json()
-
-                # 处理翻译结果
-                for i, translation in enumerate(translations):
-                    idx = idx_map[i]
-                    translated_text = translation["translations"][0]["text"]
-
-                    # 保存到缓存
-                    original_text = texts_to_translate[i]["Text"]
-                    self.cache_manager.set_translation(
-                        original_text,
-                        translated_text,
-                        TranslatorType.BING.value,
-                        **{"target_language": target_lang},
-                    )
-
-                    result[idx] = translated_text
-
+                result[idx] = translated_text
             except Exception as e:
+                self.last_error = str(e)
                 logger.error(f"必应翻译失败: {str(e)}")
-                # 如果是token过期，尝试重新初始化会话
-                if "token" in str(e).lower() or response.status_code in [401, 403]:
-                    try:
-                        self._init_session()
-                    except Exception as e:
-                        logger.error(f"重新初始化必应翻译会话失败: {str(e)}")
-                # 对于失败的翻译，标记为错误
-                for idx in idx_map:
-                    if idx not in result:
-                        result[idx] = "ERROR"
-
+                raise RuntimeError(f"必应翻译失败: {str(e)}") from e
         return result
 
 
@@ -821,14 +884,17 @@ class DeepLXTranslator(BaseTranslator):
                 )
                 response.raise_for_status()
                 translated_text = response.json()["data"]
+                if not isinstance(translated_text, str) or not translated_text.strip():
+                    raise RuntimeError("DeepLX 返回空翻译")
 
-                # 保存到缓存
+                # 保存到缓存（空译文/错误结果不写入缓存）
                 self.cache_manager.set_translation(
                     text, translated_text, TranslatorType.DEEPLX.value, **cache_params
                 )
 
                 result[idx] = translated_text
             except Exception as e:
+                self.last_error = str(e)
                 logger.error(f"DeepLX翻译失败 {idx}: {str(e)}")
                 result[idx] = "ERROR"
         return result

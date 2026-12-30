@@ -280,7 +280,7 @@ def render_rounded_video(
     渲染圆角背景字幕到视频（分批overlay方案）
 
     核心流程: 直接分批overlay字幕PNG到原视频
-    每批50个字幕，避免FFmpeg文件数量限制
+    每批最多150个字幕，避免FFmpeg文件数量限制，并逐批清理中间文件
 
     Args:
         video_path: 输入视频路径
@@ -372,8 +372,10 @@ def render_rounded_video(
             raise ValueError("No valid subtitle images generated")
 
         # 步骤2: 分批overlay到视频 (30-100%)
+        # 每批把整段视频重编码一次（链式），批越大重编码遍数越少。中间批用 CRF 0
+        # 无损；每批产出后立即删除上一批中间文件，避免长视频累积中间文件占满磁盘。
         logger.debug("Overlaying subtitle batches onto video")
-        BATCH_SIZE = 50
+        BATCH_SIZE = 150
         current_video = video_path
         total_batches = (len(subtitle_frames) + BATCH_SIZE - 1) // BATCH_SIZE
 
@@ -448,15 +450,23 @@ def render_rounded_video(
             )
 
             if result.returncode != 0:
-                logger.error(f"批次 {batch_idx + 1} 失败: {result.stderr}")
-                raise RuntimeError(f"Subtitle processing failed（批次 {batch_idx + 1}）")
+                # 把 ffmpeg 真实 stderr 尾部放进异常；日志只记简短标识，
+                # 避免超长/特殊字符 stderr 触发日志记录错误。
+                stderr_tail = (result.stderr or "").strip()[-1000:]
+                logger.error("Rounded 合成批次 %d 失败", batch_idx + 1)
+                raise RuntimeError(
+                    f"字幕合成失败（批次 {batch_idx + 1}/{total_batches}）：{stderr_tail}"
+                )
 
             # 更新进度 (30-100%)
             if progress_callback:
                 progress = 30 + int((batch_idx + 1) / total_batches * 70)
                 progress_callback(progress, f"合成视频 {batch_idx + 1}/{total_batches}")
 
-            # 更新当前视频
+            # 更新当前视频，并删除上一批中间文件（不删原始输入）
+            prev_video = current_video
             current_video = str(batch_output)
+            if prev_video != str(video_path):
+                Path(prev_video).unlink(missing_ok=True)
 
         logger.debug("Video synthesis complete")

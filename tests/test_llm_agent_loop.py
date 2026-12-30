@@ -8,6 +8,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.subtitle_processor.optimize import (
+    LLMFatalError,
     MAX_STEPS as OPTIMIZE_MAX_STEPS,
     SubtitleOptimizer,
 )
@@ -94,12 +95,9 @@ class OptimizeAgentLoopTest(unittest.TestCase):
         calls = client.chat.completions.calls
         self.assertEqual(len(calls), 2)
         feedback = calls[1]["messages"][-1]["content"]
-        self.assertIn("Validation failed", feedback)
-        self.assertIn("Missing keys", feedback)
+        self.assertIn("only fixes the flagged lines", feedback)
         self.assertIn("'2'", feedback)
-        # 第二次请求保留第一次的 assistant 回复和反馈
-        self.assertEqual(calls[1]["messages"][-2]["role"], "assistant")
-        self.assertEqual(calls[1]["messages"][-2]["content"], '{"1": "hello world"}')
+        self.assertNotIn("'1'", feedback)
 
     def test_excessive_change_feedback_then_succeeds(self):
         original = (
@@ -121,8 +119,53 @@ class OptimizeAgentLoopTest(unittest.TestCase):
         calls = client.chat.completions.calls
         self.assertEqual(len(calls), 2)
         feedback = calls[1]["messages"][-1]["content"]
-        self.assertIn("changed the text too much", feedback)
-        self.assertIn("similarity", feedback)
+        self.assertIn("previous attempt was flagged", feedback)
+        self.assertIn("'1'", feedback)
+
+    def test_only_failed_lines_are_retried(self):
+        client = FakeClient(
+            [
+                '{"1": "hello world", "2": "not related at all"}',
+                '{"2": "this is a test"}',
+            ]
+        )
+        optimizer = make_optimizer(client)
+
+        with patch("app.core.subtitle_processor.optimize.log_llm_response"):
+            result = optimizer.agent_loop(
+                {"1": "hello world", "2": "this is a test"}
+            )
+
+        self.assertEqual(result, {"1": "hello world", "2": "this is a test"})
+        second_prompt = client.chat.completions.calls[1]["messages"][-1]["content"]
+        self.assertIn("'2'", second_prompt)
+        self.assertNotIn("'1'", second_prompt)
+
+    def test_filler_removal_is_valid(self):
+        valid, _ = SubtitleOptimizer._line_is_valid(
+            "This is a very long original sentence.",
+            "This is a long original sentence.",
+        )
+        self.assertTrue(valid)
+
+    def test_new_content_is_rejected(self):
+        valid, reason = SubtitleOptimizer._line_is_valid(
+            "hello world", "hello world this is new content"
+        )
+        self.assertFalse(valid)
+        self.assertIn("new content", reason)
+
+    def test_fatal_llm_error_aborts(self):
+        class FatalCompletions:
+            def create(self, **kwargs):
+                raise RuntimeError("402 Insufficient balance")
+
+        fatal_client = SimpleNamespace(
+            chat=SimpleNamespace(completions=FatalCompletions())
+        )
+        optimizer = make_optimizer(fatal_client)
+        with self.assertRaises(LLMFatalError):
+            optimizer._request_optimization({"1": "hello world"})
 
     def test_max_steps_returns_last_result(self):
         client = FakeClient(['{"1": "zzzzzzzzzzzz"}'] * OPTIMIZE_MAX_STEPS)

@@ -3,6 +3,7 @@ import json
 import logging
 import os
 import re
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple, Union
@@ -27,6 +28,39 @@ from app.core.utils.logger import setup_logger
 logger = setup_logger("subtitle_optimizer")
 
 MAX_STEPS = 3  # Agent loop最大校验反馈次数
+NOVELTY_LIMIT = 0.15  # 允许新增内容占原文内容词的上限
+_TOKEN_RE = re.compile(r"[a-zA-Z0-9\u3400-\u9fff]+")
+
+
+class LLMFatalError(RuntimeError):
+    """LLM 鉴权/余额等硬错误：重试没有意义，应立即中止。"""
+
+
+def _is_fatal_llm_error(exc: Exception) -> bool:
+    status_code = getattr(exc, "status_code", None)
+    if status_code in (401, 402, 403):
+        return True
+    msg = str(exc).lower()
+    return any(
+        kw in msg
+        for kw in (
+            "insufficient balance",
+            "insufficient_quota",
+            "quota exceeded",
+            "invalid api key",
+            "invalid_api_key",
+            "authentication",
+            "unauthorized",
+            "payment required",
+            "余额不足",
+            "欠费",
+            "鉴权失败",
+        )
+    )
+
+
+def _content_tokens(text: str) -> List[str]:
+    return _TOKEN_RE.findall(text.lower())
 
 
 class SubtitleOptimizer:
@@ -100,6 +134,9 @@ class SubtitleOptimizer:
             new_segments = self._create_segments(asr_data.segments, optimized_dict)
 
             return ASRData(new_segments)
+        except LLMFatalError as e:
+            logger.error(f"优化中止：{str(e)}")
+            raise
         except Exception as e:
             logger.error(f"优化失败：{str(e)}")
             raise RuntimeError(f"优化失败：{str(e)}")
@@ -114,27 +151,30 @@ class SubtitleOptimizer:
 
     def _parallel_optimize(self, chunks: List[Dict[str, str]]) -> Dict[str, str]:
         """并行优化所有块"""
-        futures = []
+        futures = {}
         optimized_dict = {}
 
         for chunk in chunks:
             if not self.executor:
                 raise ValueError("线程池未初始化")
             future = self.executor.submit(self._safe_optimize_chunk, chunk)
-            futures.append(future)
+            futures[future] = chunk
 
         for future in as_completed(futures):
+            chunk = futures[future]
             if not self.is_running:
                 logger.info("优化器已停止运行，退出优化")
                 break
             try:
                 result = future.result()
                 optimized_dict.update(result)
+            except LLMFatalError:
+                self.stop()
+                raise
             except Exception as e:
                 logger.error(f"优化块失败：{str(e)}")
                 # 对于失败的块，保留原文
-                for k, v in chunk.items():
-                    optimized_dict[k] = v
+                optimized_dict.update(chunk)
 
         return optimized_dict
 
@@ -143,6 +183,8 @@ class SubtitleOptimizer:
         for i in range(self.retry_times):
             try:
                 return self._optimize_chunk(chunk)
+            except LLMFatalError:
+                raise
             except Exception as e:
                 if i == self.retry_times - 1:
                     raise
@@ -212,70 +254,138 @@ class SubtitleOptimizer:
             )
         return user_prompt
 
-    def agent_loop(self, subtitle_chunk: Dict[str, str]) -> Dict[str, str]:
-        """使用agent loop优化字幕：LLM → 验证 → 反馈 → 重试（最多MAX_STEPS次）"""
+    def _request_optimization(
+        self, subtitle_chunk: Dict[str, str], retry: bool = False
+    ) -> Dict[str, str]:
+        """向 LLM 请求一次优化结果，容错解析失败或返回非 dict。"""
         user_prompt = self._build_user_prompt(subtitle_chunk)
+        if retry:
+            user_prompt += (
+                "\n\nThe previous attempt was flagged for changing the wording too "
+                "much or adding new content. Keep the original wording, length and "
+                "structure; this round only fixes the flagged lines, and you may leave "
+                "already-correct lines unchanged."
+            )
         messages = [
             {"role": "system", "content": OPTIMIZER_PROMPT},
             {"role": "user", "content": user_prompt},
         ]
 
-        last_result: Optional[Dict[str, str]] = None
-
-        for step in range(MAX_STEPS):
+        try:
             response = self.client.chat.completions.create(
                 model=self.model,
                 messages=messages,  # type: ignore
                 temperature=self.temperature,
                 timeout=self.timeout,
             )
-            log_llm_response(response)
+        except Exception as e:
+            if _is_fatal_llm_error(e):
+                raise LLMFatalError(f"LLM 请求失败（不可重试）：{e}") from e
+            raise
 
-            result_text = response.choices[0].message.content
-            if not result_text:
-                raise ValueError("LLM返回内容为空")
+        log_llm_response(response)
+        result_text = response.choices[0].message.content
+        if not result_text:
+            logger.warning("LLM返回内容为空")
+            return {}
 
+        try:
             parsed_result = json_repair.loads(result_text)
-            if not isinstance(parsed_result, dict):
-                raise ValueError(
-                    f"LLM返回结果类型错误，期望dict，实际{type(parsed_result)}"
-                )
-
-            result_dict: Dict[str, str] = parsed_result
-            last_result = result_dict
-
-            is_valid, error_message = self._validate_optimization_result(
-                subtitle_chunk, result_dict
-            )
-            if is_valid:
-                return self._repair_subtitle(subtitle_chunk, result_dict)
-
+        except Exception as e:
+            logger.warning(f"LLM返回内容无法解析为JSON: {str(e)}")
+            return {}
+        if not isinstance(parsed_result, dict):
             logger.warning(
-                f"优化验证失败，开始反馈循环 (第{step + 1}次尝试): {error_message}"
+                f"LLM返回结果类型错误，期望dict，实际{type(parsed_result)}"
             )
-            messages.append({"role": "assistant", "content": result_text})
-            messages.append(
-                {
-                    "role": "user",
-                    "content": (
-                        f"Validation failed: {error_message}\n"
-                        f"Please fix the errors and output ONLY a valid JSON dictionary."
-                    ),
-                }
+            return {}
+        return {str(k): v for k, v in parsed_result.items()}
+
+    def agent_loop(self, subtitle_chunk: Dict[str, str]) -> Dict[str, str]:
+        """使用 agent loop 优化字幕：逐行校验，只重试未通过的行。"""
+        accepted: Dict[str, str] = {}
+        best_effort: Dict[str, str] = dict(subtitle_chunk)
+        pending: Dict[str, str] = dict(subtitle_chunk)
+
+        for step in range(MAX_STEPS):
+            result_dict = self._request_optimization(pending, retry=step > 0)
+            newly_valid: Dict[str, str] = {}
+            still_pending: Dict[str, str] = {}
+            for key, original_text in pending.items():
+                optimized_text = result_dict.get(key)
+                if not isinstance(optimized_text, str) or not optimized_text.strip():
+                    still_pending[key] = original_text
+                    continue
+                best_effort[key] = optimized_text
+                is_valid, _ = self._line_is_valid(original_text, optimized_text)
+                if is_valid:
+                    newly_valid[key] = optimized_text
+                else:
+                    still_pending[key] = original_text
+
+            accepted.update(newly_valid)
+            if not still_pending:
+                break
+            logger.warning(
+                "优化验证有 %d/%d 行未通过，仅重试未通过行（第%d次尝试）",
+                len(still_pending),
+                len(pending),
+                step + 1,
+            )
+            pending = still_pending
+
+        for key, original_text in pending.items():
+            accepted[key] = best_effort.get(key, original_text)
+        ordered_result = {
+            key: accepted.get(key, subtitle_chunk[key]) for key in subtitle_chunk
+        }
+        return self._repair_subtitle(subtitle_chunk, ordered_result)
+
+    @staticmethod
+    def _line_is_valid(original_text: str, optimized_text: str) -> Tuple[bool, str]:
+        """校验单行优化结果，返回 (是否通过, 失败原因)。"""
+        if not optimized_text.strip():
+            return False, "empty optimization"
+
+        longest = max(count_words(original_text), count_words(optimized_text))
+        normalized = difflib.SequenceMatcher(
+            None,
+            re.sub(r"\s+", " ", original_text).strip(),
+            re.sub(r"\s+", " ", optimized_text).strip(),
+        ).ratio()
+        similarity = max(
+            normalized,
+            1.0 - longest / max(len(original_text), len(optimized_text), 1),
+        )
+        if similarity < 0.3:
+            return (
+                False,
+                f"Similarity {similarity:.0%} < 30%, rewritten instead of optimized",
             )
 
-        logger.warning(f"优化达到最大尝试次数({MAX_STEPS})，返回最后一次结果")
-        return (
-            self._repair_subtitle(subtitle_chunk, last_result)
-            if last_result
-            else subtitle_chunk
-        )
+        orig_tokens = _content_tokens(original_text)
+        opt_tokens = _content_tokens(optimized_text)
+        removed = sum((Counter(orig_tokens) - Counter(opt_tokens)).values())
+        added = sum((Counter(opt_tokens) - Counter(orig_tokens)).values())
+        novelty = added / max(len(orig_tokens), 1)
+        if novelty > NOVELTY_LIMIT:
+            return False, (
+                f"Similarity {similarity:.0%} is ok, but {novelty:.0%} new content "
+                f"({added} added tokens vs {len(orig_tokens)} original) exceeds "
+                f"the {NOVELTY_LIMIT:.0%} limit — filler removal must not add new wording"
+            )
+        if removed > max(2, len(orig_tokens) * 0.3) and similarity < 0.7:
+            return False, (
+                f"Similarity {similarity:.0%} < 70% after removing {removed} content "
+                "tokens — too much of the meaning was dropped"
+            )
+        return True, ""
 
     @staticmethod
     def _validate_optimization_result(
         original_chunk: Dict[str, str], optimized_chunk: Dict[str, str]
     ) -> Tuple[bool, str]:
-        """验证优化结果：键完整且逐条文本改动幅度不过大"""
+        """验证整批优化结果（用于缓存读写校验）。"""
         expected_keys = set(original_chunk.keys())
         actual_keys = set(optimized_chunk.keys())
 
@@ -298,7 +408,6 @@ class SubtitleOptimizer:
 
         excessive_changes = []
         for key in expected_keys:
-            original_text = original_chunk[key]
             optimized_text = optimized_chunk[key]
             if not isinstance(optimized_text, str):
                 return False, (
@@ -306,29 +415,14 @@ class SubtitleOptimizer:
                     f"got {type(optimized_text).__name__}. "
                     "Please return ONLY a valid JSON dictionary of strings."
                 )
-
-            original_cleaned = re.sub(r"\s+", " ", original_text).strip()
-            optimized_cleaned = re.sub(r"\s+", " ", optimized_text).strip()
-
-            matcher = difflib.SequenceMatcher(None, original_cleaned, optimized_cleaned)
-            similarity = matcher.ratio()
-            similarity_threshold = 0.3 if count_words(original_text) <= 10 else 0.7
-
-            if similarity < similarity_threshold:
-                excessive_changes.append(
-                    f"Key '{key}': similarity {similarity:.1%} < {similarity_threshold:.0%}. "
-                    f"Original: '{original_text}' → Optimized: '{optimized_text}' "
-                )
+            is_valid, reason = SubtitleOptimizer._line_is_valid(
+                original_chunk[key], optimized_text
+            )
+            if not is_valid:
+                excessive_changes.append(f"Key '{key}': {reason}")
 
         if excessive_changes:
-            error_msg = ";\n".join(excessive_changes)
-            error_msg += (
-                "\n\nYour optimizations changed the text too much. "
-                "Keep high similarity (≥70% for normal text) by making MINIMAL changes: "
-                "only fix recognition errors and improve clarity, "
-                "but preserve the original wording, length and structure as much as possible."
-            )
-            return False, error_msg
+            return False, ";\n".join(excessive_changes)
 
         return True, ""
 
