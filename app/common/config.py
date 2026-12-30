@@ -447,7 +447,7 @@ class Config(QConfig):
         "Dubbing",
         "IndexTtsLang",
         "auto",
-        OptionsValidator(["auto", "ZH", "EN", "JA"]),
+        OptionsValidator(["auto", "ZH", "EN", "JA", "ES", "AR"]),
     )
     dubbing_fit_timing = ConfigItem(
         "Dubbing", "FitTiming", True, BoolValidator()

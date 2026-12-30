@@ -46,10 +46,10 @@ from app.core.utils.platform_utils import open_folder
 from app.thread.dubbing_thread import DubbingThread, TTSVoicePreviewThread
 
 _AUDIO_FILTER = "音频文件 (*.wav *.mp3 *.flac *.m4a *.ogg *.opus)"
-_LANG_VALUES = ["auto", "ZH", "EN", "JA"]
-_LANG_LABELS = ["自动判断", "中文", "English", "日本語"]
+_LANG_VALUES = ["auto", "ZH", "EN", "JA", "ES", "AR"]
+_LANG_LABELS = ["自动判断", "中文", "English", "日本語", "西班牙语", "阿拉伯语"]
 _MODEL_VALUES = ["2.5", "2"]
-_MODEL_LABELS = ["IndexTTS 2.5（推荐）", "IndexTTS 2.0"]
+_MODEL_LABELS = ["IndexTTS 2.5", "IndexTTS 2.0"]
 
 
 class DubbingInterface(QWidget):
@@ -99,7 +99,7 @@ class DubbingInterface(QWidget):
 
         self.titleLabel = SubtitleLabel("配音", self)
         self.subtitleLabel = CaptionLabel(
-            "根据字幕生成配音音轨，可选合入视频；支持 Edge 免费音色和本地 IndexTTS 声音克隆",
+            "根据字幕生成配音音轨，可选合入视频",
             self,
         )
         self.subtitleLabel.setWordWrap(True)
@@ -169,7 +169,7 @@ class DubbingInterface(QWidget):
         provider_row.setSpacing(12)
         provider_row.addWidget(BodyLabel("配音提供商", card))
         self.providerCombo = ComboBox(card)
-        self.providerCombo.addItems(["Edge 免费配音", "本地 IndexTTS（克隆）"])
+        self.providerCombo.addItems(["Edge 免费配音", "IndexTTS"])
         self.providerCombo.setMinimumWidth(220)
         provider_row.addWidget(self.providerCombo)
         self.providerHint = CaptionLabel(card)
@@ -190,7 +190,7 @@ class DubbingInterface(QWidget):
         edge_layout.addWidget(self.edgeVoiceCombo, 0, 1)
         layout.addWidget(self.edgePanel)
 
-        # 本地 IndexTTS（克隆）
+        # IndexTTS
         self.indexPanel = QWidget(card)
         index_layout = QGridLayout(self.indexPanel)
         index_layout.setContentsMargins(0, 0, 0, 0)
@@ -288,7 +288,7 @@ class DubbingInterface(QWidget):
         self.providerHint.setText(
             "免 API Key，适合快速生成中文或英文配音"
             if provider != "index_tts"
-            else "本地运行，使用参考音频克隆音色，无需联网付费"
+            else "使用参考音频克隆音色，无需联网付费"
         )
 
         edge_voice = str(cfg.dubbing_edge_voice.value or EDGE_VOICES[0][1])
@@ -359,7 +359,7 @@ class DubbingInterface(QWidget):
         self.providerHint.setText(
             "免 API Key，适合快速生成中文或英文配音"
             if not is_index
-            else "本地运行，使用参考音频克隆音色，无需联网付费"
+            else "使用参考音频克隆音色，无需联网付费"
         )
 
     def _on_provider_changed(self, _index: int) -> None:

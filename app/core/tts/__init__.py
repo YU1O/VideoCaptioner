@@ -18,7 +18,7 @@ from .index_tts import (
 
 TTS_PROVIDER_LABELS = {
     "edge": "Edge 免费配音",
-    "index_tts": "本地 IndexTTS（克隆）",
+    "index_tts": "IndexTTS",
 }
 
 
