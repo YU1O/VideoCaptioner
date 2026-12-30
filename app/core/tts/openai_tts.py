@@ -40,24 +40,28 @@ def _speech_url(base_url: str) -> str:
     return f"{base}/audio/speech"
 
 
-def _error_detail(response) -> str:
-    try:
-        body = response.json()
-    except Exception:
-        return (response.text or "").strip()[:500]
+def _detail_from_payload(body) -> str:
     if isinstance(body, dict):
         error = body.get("error")
         if isinstance(error, dict):
             message = str(error.get("message") or "").strip()
             if message:
                 return message[:500]
-        if isinstance(body, dict) and body.get("message"):
+        if body.get("message"):
             return str(body["message"])[:500]
         try:
             return json.dumps(body, ensure_ascii=False)[:500]
         except Exception:
-            pass
-    return (response.text or "").strip()[:500]
+            return str(body)[:500]
+    return str(body).strip()[:500] if body is not None else ""
+
+
+def _error_detail(response) -> str:
+    try:
+        body = response.json()
+    except Exception:
+        return (response.text or "").strip()[:500]
+    return _detail_from_payload(body) or (response.text or "").strip()[:500]
 
 
 class OpenAITTSSynthesizer:
@@ -103,7 +107,9 @@ class OpenAITTSSynthesizer:
                     url, headers=headers, json=payload, timeout=timeout
                 )
             except requests.RequestException as exc:
-                last_error = f"OpenAI 兼容 TTS 请求失败：{exc}"
+                last_error = (
+                    f"{last_error}；重试失败：{exc}" if last_error else f"OpenAI 兼容 TTS 请求失败：{exc}"
+                )
                 if attempt < 1:
                     time.sleep(1.0)
                     continue
@@ -131,18 +137,26 @@ class OpenAITTSSynthesizer:
         if response is None:
             raise RuntimeError(last_error or "OpenAI 兼容 TTS 合成失败")
         content = response.content or b""
-        content_type = (response.headers.get("Content-Type") or "").lower()
-        if "application/json" in content_type or content.lstrip().startswith(b"{"):
+        content_type = (
+            (response.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        )
+        stripped = content.lstrip()
+        # 代理/网关出错时常以 HTTP 200 返回 HTML 或 JSON 错误页，不能当音频写盘。
+        if (
+            "json" in content_type
+            or content_type.startswith("text/")
+            or content_type in ("application/xhtml+xml", "application/xml")
+            or stripped.startswith((b"{", b"[", b"<"))
+        ):
             detail = ""
-            try:
-                body = json.loads(content.decode("utf-8", errors="replace"))
-                if isinstance(body, dict):
-                    error = body.get("error")
-                    if isinstance(error, dict):
-                        detail = str(error.get("message") or "")
-                    detail = detail or str(body.get("message") or "")
-            except Exception:
-                detail = content[:500].decode("utf-8", errors="replace")
+            if stripped.startswith((b"{", b"[")):
+                try:
+                    body = json.loads(content.decode("utf-8", errors="replace"))
+                    detail = _detail_from_payload(body)
+                except Exception:
+                    detail = ""
+            if not detail:
+                detail = content[:500].decode("utf-8", errors="replace").strip()
             raise RuntimeError(
                 f"OpenAI 兼容 TTS 未返回音频：{detail or content[:500].decode('utf-8', errors='replace')}"
             )

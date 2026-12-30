@@ -41,6 +41,7 @@ from app.core.subtitle.style_manager import (
     SubtitleStyle,
     list_styles,
     load_style,
+    validate_style_name,
 )
 from app.core.subtitle.styles import RoundedBgStyle
 from app.core.utils.logger import setup_logger
@@ -1181,7 +1182,17 @@ class SubtitleStyleInterface(QWidget):
         dialog = StyleNameDialog(self)
         if dialog.exec():
             style_name = dialog.nameLineEdit.text().strip()
-            if not style_name:
+            name_error = validate_style_name(style_name)
+            if name_error:
+                InfoBar.warning(
+                    title=self.tr("警告"),
+                    content=name_error,
+                    orient=Qt.Horizontal,
+                    isClosable=True,
+                    position=InfoBarPosition.TOP,
+                    duration=2500,
+                    parent=self,
+                )
                 return
 
             mode = self._getCurrentRenderMode()
@@ -1214,6 +1225,19 @@ class SubtitleStyleInterface(QWidget):
 
     def saveStyle(self, style_name):
         """保存当前模式下的样式为 JSON 文件"""
+        name_error = validate_style_name(style_name)
+        if name_error:
+            logger.warning("拒绝保存非法样式名 %r：%s", style_name, name_error)
+            InfoBar.warning(
+                title=self.tr("警告"),
+                content=name_error,
+                orient=Qt.Horizontal,
+                isClosable=True,
+                position=InfoBarPosition.TOP,
+                duration=2500,
+                parent=self,
+            )
+            return False
         SUBTITLE_STYLE_PATH.mkdir(parents=True, exist_ok=True)
         mode = self._getCurrentRenderMode()
         prefix = "rounded-" if mode == SubtitleRenderModeEnum.ROUNDED_BG else "ass-"
@@ -1267,6 +1291,7 @@ class SubtitleStyleInterface(QWidget):
 
         with open(style_path, "w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False, indent=2)
+        return True
 
 
 class StyleNameDialog(MessageBoxBase):
@@ -1291,4 +1316,4 @@ class StyleNameDialog(MessageBoxBase):
         self.nameLineEdit.textChanged.connect(self._validateInput)
 
     def _validateInput(self, text):
-        self.yesButton.setEnabled(bool(text.strip()))
+        self.yesButton.setEnabled(validate_style_name(text) is None)

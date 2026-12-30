@@ -281,6 +281,14 @@ def build_dubbing_config(
             )
             or SILICONFLOW_DEFAULT_BASE
         ).strip()
+        if ref_explicit and not ref_value:
+            if clone_text_value:
+                raise ValueError("填写了参考原文，但还没有选择参考音频")
+            # 界面默认不带参考音频；清掉旧配置里遗留的默认克隆音频，避免被隐藏复用
+            stale_default = profiles.get("default")
+            if stale_default is not None:
+                stale_default.clone_audio_path = None
+                stale_default.clone_audio_text = None
         if ref_value:
             default_profile = profiles.setdefault(
                 "default", SpeakerProfile(name="default")

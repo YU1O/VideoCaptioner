@@ -311,6 +311,10 @@ class PaddleOcrBridgeEngine(OcrEngine):
     def close(self) -> None:
         with self._lock:
             if self._closed:
+                try:
+                    atexit.unregister(self.close)
+                except Exception:
+                    pass
                 return
             self._closed = True
             proc = self._proc
@@ -334,6 +338,10 @@ class PaddleOcrBridgeEngine(OcrEngine):
                 shutil.rmtree(self._temp_dir, ignore_errors=True)
                 self._temp_dir = None
                 self._frame_path = None
+            try:
+                atexit.unregister(self.close)
+            except Exception:
+                pass
 
 
 def create_paddle_ocr_engine(

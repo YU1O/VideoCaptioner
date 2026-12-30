@@ -1,4 +1,5 @@
 import hashlib
+import atexit
 from string import Template
 from typing import Callable, Dict, Optional, List, Any, Tuple, Union
 import logging
@@ -106,8 +107,11 @@ class BaseTranslator(ABC):
 
             return ASRData(new_segments)
         except Exception as e:
-            logger.error(f"翻译失败：{str(e)}")
-            raise RuntimeError(f"翻译失败：{str(e)}")
+            message = str(e)
+            logger.error(message if message.startswith("翻译失败：") else f"翻译失败：{message}")
+            if message.startswith("翻译失败："):
+                raise
+            raise RuntimeError(f"翻译失败：{message}") from e
 
     def _split_chunks(self, subtitle_dict: Dict[str, str]) -> List[Dict[str, str]]:
         """将字幕分割成块"""
@@ -194,8 +198,33 @@ class BaseTranslator(ABC):
         """翻译字幕块"""
         pass
 
+    def _close_resources(self):
+        """关闭请求客户端与会话，避免线程池/连接泄漏。"""
+        client = getattr(self, "client", None)
+        if client is not None:
+            close = getattr(client, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception as e:
+                    logger.debug(f"关闭翻译客户端失败：{e}")
+            try:
+                self.client = None
+            except Exception:
+                pass
+        session = getattr(self, "session", None)
+        if session is not None:
+            try:
+                session.close()
+            except Exception as e:
+                logger.debug(f"关闭翻译会话失败：{e}")
+
     def stop(self):
         """停止翻译器"""
+        try:
+            atexit.unregister(self.stop)
+        except Exception:
+            pass
         if not self.is_running:
             return
 
@@ -208,6 +237,7 @@ class BaseTranslator(ABC):
                 logger.error(f"关闭线程池时出错：{str(e)}")
             finally:
                 self.executor = None
+        self._close_resources()
 
 
 class OpenAITranslator(BaseTranslator):

@@ -125,6 +125,8 @@ class _Qwen3TTSBridge:
     def _ensure_process(self) -> None:
         if self.is_running:
             return
+        if self._proc is not None:
+            self._kill_process()
         project, python, model_dir = resolve_qwen3_tts_runtime(self._home_arg)
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
@@ -260,6 +262,12 @@ class _Qwen3TTSBridge:
                     proc.kill()
         except Exception:
             pass
+        for stream in (proc.stdout, proc.stderr):
+            try:
+                if stream:
+                    stream.close()
+            except Exception:
+                pass
 
     def close(self) -> None:
         with self._lock:
@@ -276,6 +284,10 @@ class _Qwen3TTSBridge:
                     pass
             self._kill_process()
             self._loaded_once = False
+            try:
+                atexit.unregister(self.close)
+            except Exception:
+                pass
 
 
 class Qwen3TTSVoiceDesignEngine(VoiceDesignEngine):
@@ -311,6 +323,8 @@ class Qwen3TTSVoiceDesignEngine(VoiceDesignEngine):
         output.unlink(missing_ok=True)
 
         if self._bridge is None or not self._bridge.is_running:
+            if self._bridge is not None:
+                self._bridge.close()
             self._bridge = _Qwen3TTSBridge(self._home, self._device)
         if progress is not None:
             if self._bridge.loaded_once:

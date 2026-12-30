@@ -1,3 +1,5 @@
+import os
+
 from PyQt5.QtCore import Qt, QTimer
 from PyQt5.QtGui import QTextCursor
 from PyQt5.QtWidgets import QVBoxLayout, QWidget, QHBoxLayout
@@ -104,12 +106,39 @@ class LogWindow(QWidget):
         max_value = scrollbar.maximum()
         self.auto_scroll = value <= max_value and value >= max_value * 0.85
 
+    def _close_log_file(self):
+        if self.log_file:
+            try:
+                self.log_file.close()
+            except Exception:
+                pass
+        self.log_file = None
+
+    def _reopen_log_file(self):
+        """日志被轮转/截断后重新打开文件，从头读取新内容。"""
+        self._close_log_file()
+        self.log_file = open(self.log_path, "rb")
+        self.last_position = 0
+
     def update_log(self):
         """更新日志内容"""
-        if not self.log_file:
-            return
-
         try:
+            if self.log_file is None:
+                if not self.log_path.exists():
+                    return
+                self.log_file = open(self.log_path, "rb")
+                self.last_position = 0
+            try:
+                path_stat = os.stat(self.log_path)
+                opened_stat = os.fstat(self.log_file.fileno())
+                rotated = path_stat.st_ino != opened_stat.st_ino
+                truncated = path_stat.st_size < self.last_position
+            except OSError:
+                rotated = True
+                truncated = False
+            if rotated or truncated:
+                self._reopen_log_file()
+
             # 移动到上次读取的位置
             self.log_file.seek(self.last_position)
             new_content = self.log_file.read().decode("utf-8", errors="replace")
@@ -126,6 +155,11 @@ class LogWindow(QWidget):
 
         except Exception as e:
             self.log_text.setPlainText(f"读取日志文件出错: {str(e)}")
+
+    def closeEvent(self, event):
+        self.timer.stop()
+        self._close_log_file()
+        super().closeEvent(event)
 
     def open_log_folder(self):
         """打开日志文件所在文件夹"""

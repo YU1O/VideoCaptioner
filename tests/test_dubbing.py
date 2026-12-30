@@ -74,6 +74,9 @@ class DubbingCoreTests(unittest.TestCase):
         self.assertEqual(split_speaker("Bob：Hello"), ("Bob", "Hello"))
         self.assertEqual(split_speaker("【小明】大家好"), ("小明", "大家好"))
         self.assertEqual(split_speaker("普通台词"), ("default", "普通台词"))
+        # 时间/数字开头的冒号内容不应误判为说话人
+        self.assertEqual(split_speaker("12:30 出发"), ("default", "12:30 出发"))
+        self.assertEqual(split_speaker("3.14: 圆周率"), ("default", "3.14: 圆周率"))
 
     def test_load_srt_with_speakers(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -579,6 +582,44 @@ class CloudAndSpeakerTests(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 build_dubbing_config(cfg, provider="siliconflow", api_key="k")
+
+    def test_siliconflow_blank_ref_clears_stale_default_clone(self):
+        def item(value):
+            return SimpleNamespace(value=value)
+
+        profiles = json.dumps(
+            {
+                "siliconflow": {
+                    "default": {
+                        "clone_audio_path": "stale.wav",
+                        "clone_audio_text": "旧参考",
+                    }
+                }
+            }
+        )
+        cfg = SimpleNamespace(
+            dubbing_siliconflow_ref_audio=item(""),
+            dubbing_siliconflow_clone_text=item(""),
+            dubbing_speaker_profiles=item(profiles),
+            llm_service=item(None),
+        )
+        with self.assertRaises(ValueError):
+            build_dubbing_config(
+                cfg,
+                provider="siliconflow",
+                api_key="k",
+                ref_audio="",
+                clone_text="有原文没参考音频",
+            )
+        config = build_dubbing_config(
+            cfg,
+            provider="siliconflow",
+            api_key="k",
+            ref_audio="",
+            clone_text="",
+        )
+        self.assertIsNone(config.speaker_profiles["default"].clone_audio_path)
+        self.assertIsNone(config.speaker_profiles["default"].clone_audio_text)
 
     def test_pipeline_applies_per_speaker_voice_and_clone(self):
         from app.core.dubbing.models import SpeakerProfile

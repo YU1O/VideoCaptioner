@@ -32,6 +32,7 @@ class BatchTask:
         self.progress = 0
         self.error_message = ""
         self.current_thread: Optional[QThread] = None
+        self.cancel_requested = False
         # 入队时冻结转录配置，批处理中途修改设置不影响已排队任务
         self.transcribe_task: Optional[TranscribeTask] = None
 
@@ -96,6 +97,9 @@ class BatchProcessThread(QThread):
                 time.sleep(0.1)
 
     def _process_task(self, batch_task: BatchTask):
+        if batch_task.cancel_requested:
+            self.current_tasks.pop(batch_task.file_path, None)
+            return
         try:
             batch_task.status = BatchTaskStatus.RUNNING
             self.task_progress.emit(
@@ -114,6 +118,9 @@ class BatchProcessThread(QThread):
                 self._handle_hardsub_task(batch_task)
 
         except Exception as e:
+            if batch_task.cancel_requested or not self.is_running:
+                logger.info("任务已取消: %s", batch_task.file_path)
+                return
             logger.exception(f"处理任务失败: {str(e)}")
             batch_task.status = BatchTaskStatus.FAILED
             batch_task.error_message = str(e)
@@ -121,21 +128,29 @@ class BatchProcessThread(QThread):
 
     def _on_progress_wrapper(self, batch_task: BatchTask, progress: int, message: str):
         """进度信号包装器"""
+        if batch_task.cancel_requested:
+            return
         self.task_progress.emit(batch_task.file_path, progress, message)
 
     def _on_error_wrapper(self, batch_task: BatchTask, error: str):
         """错误信号包装器"""
+        if batch_task.current_thread in self.threads:
+            self.threads.remove(batch_task.current_thread)
+        if batch_task.cancel_requested:
+            return
         batch_task.status = BatchTaskStatus.FAILED
         batch_task.error_message = error
         self.task_error.emit(batch_task.file_path, error)
 
     def _on_finished_wrapper(self, batch_task: BatchTask, task=None):
         """完成信号包装器"""
+        if batch_task.current_thread in self.threads:
+            self.threads.remove(batch_task.current_thread)
+        if batch_task.cancel_requested:
+            return
         batch_task.status = BatchTaskStatus.COMPLETED
         batch_task.progress = 100
         self.task_completed.emit(batch_task.file_path)
-        if batch_task.current_thread in self.threads:
-            self.threads.remove(batch_task.current_thread)
 
     def _handle_transcribe_task(self, batch_task: BatchTask):
         # self.max_concurrent_tasks = 3
@@ -212,6 +227,8 @@ class BatchProcessThread(QThread):
         self, batch_task: BatchTask, progress: int, message: str
     ):
         """转录+字幕任务进度包装器"""
+        if batch_task.cancel_requested:
+            return
         progress = progress // 2  # 转录占50%进度
         self.task_progress.emit(batch_task.file_path, progress, message)
 
@@ -221,6 +238,8 @@ class BatchProcessThread(QThread):
         """转录+字幕任务转录完成包装器"""
         if batch_task.current_thread in self.threads:
             self.threads.remove(batch_task.current_thread)
+        if batch_task.cancel_requested:
+            return
 
         # 创建字幕任务
         subtitle_task = self.factory.create_subtitle_task(
@@ -283,6 +302,8 @@ class BatchProcessThread(QThread):
         self, batch_task: BatchTask, progress: int, message: str
     ):
         """处理全流程任务的转录进度"""
+        if batch_task.cancel_requested:
+            return
         if batch_task.status == BatchTaskStatus.RUNNING:
             progress_value = progress // 3  # 转录占33%进度
             self.task_progress.emit(batch_task.file_path, progress_value, message)
@@ -291,6 +312,8 @@ class BatchProcessThread(QThread):
         """处理转录完成后开始字幕任务"""
         if batch_task.current_thread in self.threads:
             self.threads.remove(batch_task.current_thread)
+        if batch_task.cancel_requested:
+            return
 
         # 转录完成后创建字幕任务
         subtitle_task = self.factory.create_subtitle_task(
@@ -322,6 +345,8 @@ class BatchProcessThread(QThread):
         self, batch_task: BatchTask, progress: int, message: str
     ):
         """处理全流程任务中字幕部分的进度"""
+        if batch_task.cancel_requested:
+            return
         if batch_task.status == BatchTaskStatus.RUNNING:
             progress_value = 33 + progress // 3  # 字幕处理占中间33%进度
             self.task_progress.emit(batch_task.file_path, progress_value, message)
@@ -332,6 +357,8 @@ class BatchProcessThread(QThread):
         """处理字幕完成后开始视频合成任务"""
         if batch_task.current_thread in self.threads:
             self.threads.remove(batch_task.current_thread)
+        if batch_task.cancel_requested:
+            return
 
         # 字幕完成后创建视频合成任务
         synthesis_task = self.factory.create_synthesis_task(video_path, subtitle_path)
@@ -358,20 +385,33 @@ class BatchProcessThread(QThread):
         self, batch_task: BatchTask, progress: int, message: str
     ):
         """处理全流程任务中视频合成部分的进度"""
+        if batch_task.cancel_requested:
+            return
         if batch_task.status == BatchTaskStatus.RUNNING:
             progress_value = 66 + progress // 3  # 视频合成占最后34%进度
             self.task_progress.emit(batch_task.file_path, progress_value, message)
 
     def stop_task(self, file_path: str):
-        if file_path in self.current_tasks:
-            task = self.current_tasks[file_path]
-            if task.current_thread:
-                if hasattr(task.current_thread, "stop"):
-                    task.current_thread.stop()
-            del self.current_tasks[file_path]
-            # 从队列中移除任务
-            with self.task_queue.mutex:
+        task = self.current_tasks.pop(file_path, None)
+        if task is not None:
+            task.cancel_requested = True
+            thread = task.current_thread
+            if thread is not None and hasattr(thread, "stop"):
+                thread.stop()
+        # 只从队列中移除这一个文件的任务，不影响其他等待任务
+        with self.task_queue.mutex:
+            kept = [
+                queued
+                for queued in self.task_queue.queue
+                if getattr(queued, "file_path", None) != file_path
+            ]
+            removed = len(self.task_queue.queue) - len(kept)
+            if removed:
                 self.task_queue.queue.clear()
+                self.task_queue.queue.extend(kept)
+                self.task_queue.unfinished_tasks = max(
+                    0, self.task_queue.unfinished_tasks - removed
+                )
 
     def _close_hardsub_engines(self) -> None:
         engines = self._hardsub_engines
@@ -381,6 +421,14 @@ class BatchProcessThread(QThread):
                 engine.close()
             except Exception:
                 pass
+
+    def _has_pending_hardsub(self) -> bool:
+        with self.task_queue.mutex:
+            return any(
+                getattr(task, "task_type", None) == BatchTaskType.HARD_SUB
+                and not getattr(task, "cancel_requested", False)
+                for task in self.task_queue.queue
+            )
 
     def _ensure_hardsub_engines(self):
         from app.core.ocr import create_paddle_ocr_engine
@@ -410,6 +458,10 @@ class BatchProcessThread(QThread):
         file_path = batch_task.file_path
         engines = self._ensure_hardsub_engines()
         engine = engines[0]
+
+        def cancelled() -> bool:
+            return batch_task.cancel_requested or not self.is_running
+
         try:
             dims = probe_dimensions(file_path)
             if dims is None:
@@ -430,6 +482,8 @@ class BatchProcessThread(QThread):
                 )
             except Exception:
                 detected = None
+            if cancelled():
+                return
             if detected is not None:
                 roi = tuple(detected.roi)
                 font_height = float(detected.font_height)
@@ -452,16 +506,20 @@ class BatchProcessThread(QThread):
                         progress_offset + int(p.percent * (100 - progress_offset) / 100),
                         f"已识别 {p.cue_count} 条",
                     ),
-                    should_cancel=lambda: not self.is_running,
+                    should_cancel=cancelled,
                 )
 
             data = _extract(roi, not found_region, font_height, 15)
+            if cancelled():
+                return
             if not data.has_data() and found_region and self.is_running:
                 # 自动区域在动态背景上可能偏掉，兜底用底部默认带做一次无过滤识别
                 self.task_progress.emit(file_path, 15, "自动区域未识别到字幕，改用底部默认区域")
                 data = _extract(
                     default_bottom_roi(width, height), True, None, 15
                 )
+                if cancelled():
+                    return
             if not data.has_data():
                 raise RuntimeError(
                     "未识别到字幕；请检查视频是否有硬字幕，或改用单文件页面手动指定区域"
@@ -470,19 +528,32 @@ class BatchProcessThread(QThread):
                 f"{Path(file_path).stem}.hardsub.srt"
             )
             data.save(str(output_path))
+            if cancelled():
+                return
             self._on_finished_wrapper(batch_task)
         finally:
-            # 队列空闲或已停止时释放 OCR 进程，避免长期占用显存与内存
-            if not self.is_running or self.task_queue.empty():
+            # 队列里没有后续硬字幕任务时释放 OCR 进程，避免后续转录/字幕任务期间占用显存
+            if not self.is_running or not self._has_pending_hardsub():
                 self._close_hardsub_engines()
 
     def stop_all(self):
         self.is_running = False
+        # 标记所有当前任务取消，避免异步线程的后续回调继续派发下一阶段
+        threads = list(self.threads)
+        for task in list(self.current_tasks.values()):
+            task.cancel_requested = True
+            thread = task.current_thread
+            if thread is not None and thread not in threads:
+                threads.append(thread)
         # 停止所有线程
-        for thread in self.threads:
+        for thread in threads:
             if hasattr(thread, "stop"):
                 thread.stop()
-            thread.wait()  # 等待线程结束
+        for thread in threads:
+            try:
+                thread.wait()  # 等待线程结束
+            except Exception:
+                pass
         self.threads.clear()
         self.current_tasks.clear()
         # 清空任务队列

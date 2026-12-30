@@ -34,6 +34,7 @@ _COMMON_FONT_FILES = {
 
 def _get_font_family_name(font_path: Path, font_index: int = 0) -> Optional[str]:
     """Extract font family name from font file (cross-platform)"""
+    font = None
     try:
         font = TTFont(str(font_path), fontNumber=font_index)
         name_table = font.get("name")
@@ -64,6 +65,12 @@ def _get_font_family_name(font_path: Path, font_index: int = 0) -> Optional[str]
     except Exception as e:
         logger.debug(f"Failed to parse font {font_path.name} (index={font_index}): {e}")
         return None
+    finally:
+        if font is not None:
+            try:
+                font.close()
+            except Exception:
+                pass
 
 
 @lru_cache(maxsize=1)
@@ -136,17 +143,18 @@ def resolve_font_path(font_name: str) -> Optional[str]:
         if builtin["name"] == font_name:
             return builtin["path"]
 
-    font_map = _build_system_font_map()
     key = font_name.strip().casefold()
-    if key in font_map:
-        return font_map[key]
-
+    # 常见中文字体别名先直接找文件名，命中就不用扫描并解析全部系统字体
     alias = _COMMON_FONT_FILES.get(key)
     if alias:
         for directory in _get_system_font_dirs():
             candidate = directory / alias
             if candidate.is_file():
                 return str(candidate)
+
+    font_map = _build_system_font_map()
+    if key in font_map:
+        return font_map[key]
     return None
 
 
@@ -222,6 +230,7 @@ def get_ass_to_pil_ratio(font_name: str) -> float:
     if not font_path:
         logger.debug(f"No font file for {font_name}, using default ratio 1.448")
         return 1.448
+    tt = None
     try:
         tt = TTFont(font_path, fontNumber=0)
         units_per_em = tt["head"].unitsPerEm  # type: ignore
@@ -231,6 +240,12 @@ def get_ass_to_pil_ratio(font_name: str) -> float:
     except Exception as e:
         logger.warning(f"Failed to read font metrics for {font_name}: {e}")
         return 1.448
+    finally:
+        if tt is not None:
+            try:
+                tt.close()
+            except Exception:
+                pass
 
 
 def clear_font_cache():

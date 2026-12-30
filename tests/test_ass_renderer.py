@@ -117,6 +117,12 @@ class AssHelperTest(unittest.TestCase):
             with Image.open(path) as img:
                 self.assertEqual(img.size, (320, 180))
                 self.assertEqual(img.convert("RGB").getpixel((0, 0)), (0, 0, 0))
+            # 已存在的默认背景尺寸不匹配时重新生成
+            with patch.object(ass_renderer, "RESOURCE_PATH", resource_root):
+                path2 = _default_background(640, 360)
+            self.assertEqual(path2, path)
+            with Image.open(path) as img:
+                self.assertEqual(img.size, (640, 360))
 
     def test_filter_path_uses_forward_slashes_and_escapes_drive_colon(self):
         path = r"C:\Users\me\sub dir\a.ass" if os.name == "nt" else "C:/Users/me/a.ass"

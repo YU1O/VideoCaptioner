@@ -86,9 +86,15 @@ def _ensure_ass_filter_supported() -> None:
 def _default_background(width: int, height: int) -> Path:
     """没有提供背景图时，用 PIL 生成一张黑色默认背景，避免依赖 ffmpeg lavfi。"""
     path = RESOURCE_PATH / "assets" / "default_bg.png"
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        Image.new("RGB", (width, height), (0, 0, 0)).save(path)
+    if path.exists():
+        try:
+            with Image.open(path) as img:
+                if img.size == (width, height):
+                    return path
+        except Exception:
+            pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (width, height), (0, 0, 0)).save(path)
     return path
 
 
@@ -261,8 +267,14 @@ def render_ass_preview(
     original_text, translate_text = preview_text
 
     # 内容寻址缓存：同样的样式 + 文字 + 背景 + 尺寸只渲染一次，命中直接返回
+    bg_signature = str(bg_image_path)
+    try:
+        bg_stat = Path(bg_image_path).stat()
+        bg_signature = f"{bg_image_path}|{bg_stat.st_mtime_ns}|{bg_stat.st_size}"
+    except OSError:
+        pass
     output_path = preview_path(
-        f"ass|{style_str}|{original_text}|{translate_text}|{bg_image_path}"
+        f"ass|{style_str}|{original_text}|{translate_text}|{bg_signature}"
         f"|{width}x{height}|ref{reference_height}|gap{line_gap}"
     )
     if output_path.exists():
@@ -344,9 +356,12 @@ def render_ass_preview(
         )
 
         if result.returncode != 0:
+            tail_text = (result.stderr or "").strip()[-1000:]
             logger.error(f"FFmpeg preview generation failed: {result.stderr}")
-        else:
-            prune_preview_cache()
+            raise RuntimeError(
+                f"生成 ASS 字幕预览失败（FFmpeg 返回码 {result.returncode}）：{tail_text}"
+            )
+        prune_preview_cache()
 
         return str(output_path)
 

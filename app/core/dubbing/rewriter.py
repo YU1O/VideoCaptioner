@@ -66,11 +66,17 @@ def rewrite_segments_if_needed(
             ),
         },
     ]
-    response = client.chat.completions.create(
-        model=config.llm_model,
-        messages=messages,  # type: ignore[arg-type]
-        response_format={"type": "json_object"},
-    )
+    client = OpenAI(api_key=config.llm_api_key, base_url=config.llm_api_base)
+    try:
+        response = client.chat.completions.create(
+            model=config.llm_model,
+            messages=messages,  # type: ignore[arg-type]
+            response_format={"type": "json_object"},
+        )
+    finally:
+        close = getattr(client, "close", None)
+        if callable(close):
+            close()
     content = response.choices[0].message.content or "{}"
     result = json.loads(content)
     rewritten = {

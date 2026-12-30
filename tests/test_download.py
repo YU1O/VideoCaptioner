@@ -416,7 +416,8 @@ def _fake_ydl(behaviors: dict):
 class MediaDownloaderTest(unittest.TestCase):
     def test_sanitize_filename(self):
         self.assertEqual(sanitize_filename('a<b>:c"/d'), "a_b__c__d")
-        self.assertEqual(sanitize_filename("CON.mp4"), "CON.mp4_")
+        self.assertEqual(sanitize_filename("CON.mp4"), "CON_.mp4")
+        self.assertEqual(bilibili.sanitize_filename("CON.mp4"), "CON_.mp4")
         self.assertEqual(sanitize_filename("a\x00b\x19c\x1ad\x1fe"), "abcde")
         self.assertEqual(sanitize_filename("  .."), "default_filename")
 
@@ -599,6 +600,56 @@ class MediaDownloaderTest(unittest.TestCase):
             args, kwargs = cls.call_args
             self.assertEqual(args[0], "https://example.com/v")
             self.assertFalse(kwargs["need_subtitle"])
+
+    def test_bilibili_api_cancellation_is_not_retried_on_next_cdn(self):
+        calls = []
+
+        def fake_stream(*args, **kwargs):
+            calls.append(args[0])
+            raise bilibili.DownloadCancelled("下载已取消")
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            bilibili, "_stream_to_file", side_effect=fake_stream
+        ), patch.object(
+            bilibili,
+            "fetch_play_info",
+            return_value={"urls": ["https://cdn1/v.mp4", "https://cdn2/v.mp4"]},
+        ):
+            with self.assertRaises(bilibili.DownloadCancelled):
+                bilibili.download_bilibili_via_api(
+                    "https://www.bilibili.com/video/BVx",
+                    tmp,
+                    info={"title": "取消测试"},
+                    session=FakeSession([]),
+                )
+        self.assertEqual(calls, ["https://cdn1/v.mp4"])
+
+    def test_batch_stop_task_only_removes_target_from_queue(self):
+        from app.core.entities import BatchTaskType
+        from app.thread.batch_process_thread import BatchProcessThread, BatchTask
+
+        thread = BatchProcessThread()
+        first = BatchTask("a.mp4", BatchTaskType.SUBTITLE)
+        second = BatchTask("b.mp4", BatchTaskType.SUBTITLE)
+        thread.current_tasks[first.file_path] = first
+        thread.current_tasks[second.file_path] = second
+        thread.task_queue.put(first)
+        thread.task_queue.put(second)
+
+        thread.stop_task("a.mp4")
+
+        self.assertTrue(first.cancel_requested)
+        self.assertFalse(second.cancel_requested)
+        self.assertNotIn("a.mp4", thread.current_tasks)
+        self.assertIn("b.mp4", thread.current_tasks)
+        self.assertEqual(
+            [task.file_path for task in list(thread.task_queue.queue)], ["b.mp4"]
+        )
+
+        thread.stop_all()
+        self.assertTrue(second.cancel_requested)
+        self.assertEqual(thread.current_tasks, {})
+        self.assertEqual(list(thread.task_queue.queue), [])
 
 
 if __name__ == "__main__":

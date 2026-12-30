@@ -213,6 +213,14 @@ class StyleRenderingTest(unittest.TestCase):
     def test_preview_cache_prunes_and_reuses_content(self):
         import os
         from app.core.subtitle import preview_cache
+        from app.core.subtitle.style_manager import load_style, validate_style_name
+
+        self.assertIsNone(validate_style_name("简洁白字"))
+        self.assertIsNotNone(validate_style_name("../evil"))
+        self.assertIsNotNone(validate_style_name("a/b"))
+        self.assertIsNotNone(validate_style_name("bad:name"))
+        self.assertIsNotNone(validate_style_name("trailing."))
+        self.assertIsNone(load_style("../evil"))
 
         with tempfile.TemporaryDirectory() as tmp:
             original_dir = preview_cache._PREVIEW_DIR

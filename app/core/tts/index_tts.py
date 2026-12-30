@@ -277,6 +277,10 @@ class IndexTTSBridge:
     def close(self) -> None:
         with self._lock:
             if self._closed:
+                try:
+                    atexit.unregister(self.close)
+                except Exception:
+                    pass
                 return
             self._closed = True
             proc = self._proc
@@ -296,6 +300,20 @@ class IndexTTSBridge:
                 except Exception:
                     pass
             self._kill_process()
+            try:
+                atexit.unregister(self.close)
+            except Exception:
+                pass
+
+    def close_if_idle(self) -> bool:
+        """桥接空闲时关闭进程；正在合成时返回 False 不打断。"""
+        if not self._lock.acquire(blocking=False):
+            return False
+        try:
+            self.close()
+            return True
+        finally:
+            self._lock.release()
 
 
 _BRIDGES: dict[tuple[str, str, str], IndexTTSBridge] = {}
@@ -313,6 +331,12 @@ def get_index_tts_bridge(
     with _BRIDGES_LOCK:
         bridge = _BRIDGES.get(key)
         if bridge is None or bridge._closed:
+            # 切换模型版本/目录/设备时释放空闲的旧进程，避免多份模型常驻内存/显存
+            for other_key, other in list(_BRIDGES.items()):
+                if other_key == key:
+                    continue
+                if other.close_if_idle():
+                    _BRIDGES.pop(other_key, None)
             bridge = IndexTTSBridge(project, key[1], key[2])
             _BRIDGES[key] = bridge
         return bridge

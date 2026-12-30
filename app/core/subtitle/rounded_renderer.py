@@ -288,7 +288,8 @@ def render_preview(
 
     # 加载或创建背景
     if bg_image_path and Path(bg_image_path).exists():
-        background = Image.open(bg_image_path).convert("RGB")
+        with Image.open(bg_image_path) as opened:
+            background = opened.convert("RGB")
         # 如果未提供尺寸，从图片获取
         if width is None or height is None:
             width, height = background.size
@@ -303,9 +304,15 @@ def render_preview(
     # 确保 width 和 height 不为 None（类型收窄）
     assert width is not None and height is not None
 
+    bg_signature = str(bg_image_path)
+    try:
+        bg_stat = Path(bg_image_path).stat()
+        bg_signature = f"{bg_image_path}|{bg_stat.st_mtime_ns}|{bg_stat.st_size}"
+    except OSError:
+        pass
     output_path = preview_path(
         f"rounded|{primary_text}|{secondary_text}|{width}x{height}"
-        f"|{reference_height}|{bg_image_path}|{style!r}"
+        f"|{reference_height}|{bg_signature}|{style!r}"
     )
     if output_path.exists():
         return str(output_path)
@@ -591,21 +598,38 @@ def render_rounded_video(
         ]
         if has_known_duration:
             cmd.extend(["-t", f"{video_duration:.6f}"])
-        cmd.extend(
-            [
-                "-c:v",
-                "libx264",
-                "-preset",
-                preset,
-                "-crf",
-                str(crf),
-                "-pix_fmt",
-                "yuv420p",
-                "-c:a",
-                "copy",
-            ]
-        )
-        if Path(output_path).suffix.lower() in {".mp4", ".mov", ".m4v"}:
+        suffix = Path(output_path).suffix.lower()
+        if suffix == ".webm":
+            cmd.extend(
+                [
+                    "-c:v",
+                    "libvpx-vp9",
+                    "-preset",
+                    preset,
+                    "-crf",
+                    str(crf),
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "copy",
+                ]
+            )
+        else:
+            cmd.extend(
+                [
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    preset,
+                    "-crf",
+                    str(crf),
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-c:a",
+                    "copy",
+                ]
+            )
+        if suffix in {".mp4", ".mov", ".m4v"}:
             cmd.extend(["-movflags", "+faststart"])
         cmd.append(output_path)
 

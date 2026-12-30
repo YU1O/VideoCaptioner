@@ -338,6 +338,7 @@ def _add_subtitles_with_temp_subtitle(
         cmd_str = subprocess.list2cmdline(cmd)
         logger.info(f"添加硬字幕执行命令: {cmd_str}")
 
+        process = None
         try:
             process = subprocess.Popen(
                 cmd,
@@ -401,6 +402,14 @@ def _add_subtitles_with_temp_subtitle(
             if process and process.poll() is None:  # 如果进程还在运行
                 process.kill()  # 如果进程没有及时终止，强制结束它
             raise
+        finally:
+            if process is not None:
+                for stream in (process.stdout, process.stderr):
+                    try:
+                        if stream:
+                            stream.close()
+                    except Exception:
+                        pass
 
 
 def get_video_info(

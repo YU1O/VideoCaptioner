@@ -91,6 +91,9 @@ class VoicePresetsTests(unittest.TestCase):
         self.assertEqual(normalize_preset_name("CON", ".wav"), "CON_voice.wav")
         with self.assertRaises(ValueError):
             normalize_preset_name("   ", ".wav")
+        long_name = normalize_preset_name("超长音色" * 40, ".wav")
+        self.assertTrue(long_name.endswith(".wav"))
+        self.assertLessEqual(len(long_name), 84)
 
 
 class VoiceDesignRegistryTests(unittest.TestCase):

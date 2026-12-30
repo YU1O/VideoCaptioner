@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 import re
 import subprocess
+import sys
 import wave
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,7 @@ _MAX_GAIN_DB = 20.0
 _MIN_GAIN_DB = -12.0
 _TIMELINE_SAMPLE_RATE = 48000
 _TIMELINE_CHANNELS = 2
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
 
 
 def _tail(text: str, limit: int = 1000) -> str:
@@ -38,6 +40,7 @@ def _run_ffmpeg(cmd: list[str], *, input_bytes: bytes | None = None) -> subproce
             input=input_bytes,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            creationflags=_NO_WINDOW,
         )
     except FileNotFoundError as exc:
         raise RuntimeError("找不到 ffmpeg，请确认 FFmpeg 已安装") from exc
@@ -82,6 +85,16 @@ def _decode_audio_to_float32(
 
 
 def get_audio_duration_ms(path: str) -> int:
+    # 合成/贴合产物基本都是 PCM WAV：直接读文件头，避免为拿时长整段解码。
+    if Path(path).suffix.lower() == ".wav":
+        try:
+            with wave.open(str(path), "rb") as wf:
+                rate = wf.getframerate()
+                frames = wf.getnframes()
+            if rate > 0 and frames > 0:
+                return int(round(frames * 1000.0 / rate))
+        except (wave.Error, OSError, EOFError):
+            pass
     samples = _decode_audio_to_float32(path)
     return int(round(samples.shape[0] * 1000.0 / _TIMELINE_SAMPLE_RATE))
 
@@ -93,6 +106,7 @@ def probe_audio_duration_ms(path: str) -> int:
             ["ffmpeg", "-hide_banner", "-i", str(path)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            creationflags=_NO_WINDOW,
         )
         text = result.stderr.decode("utf-8", errors="replace")
         match = re.search(
@@ -229,7 +243,17 @@ def _write_timeline_audio(timeline: np.ndarray, output_path: str) -> None:
             wf.writeframes(pcm16.tobytes())
         return
 
-    fmt = "mp3" if suffix == "mp3" else suffix
+    encoders = {
+        "mp3": "libmp3lame",
+        "flac": "flac",
+        "m4a": "aac",
+        "aac": "aac",
+        "ogg": "libvorbis",
+        "opus": "libopus",
+    }
+    codec = encoders.get(suffix)
+    if not codec:
+        raise ValueError(f"不支持的音频输出格式：.{suffix}")
     _run_ffmpeg(
         [
             "ffmpeg",
@@ -245,7 +269,7 @@ def _write_timeline_audio(timeline: np.ndarray, output_path: str) -> None:
             "-i",
             "pipe:0",
             "-c:a",
-            "libmp3lame" if fmt == "mp3" else "aac",
+            codec,
             str(output_path),
         ],
         input_bytes=pcm16.tobytes(),
@@ -300,6 +324,7 @@ def probe_media(path: str) -> MediaInfo | None:
             ["ffmpeg", "-hide_banner", "-i", str(path)],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
+            creationflags=_NO_WINDOW,
         )
     except Exception:
         return None

@@ -1,3 +1,4 @@
+import atexit
 import difflib
 import json
 import logging
@@ -138,8 +139,11 @@ class SubtitleOptimizer:
             logger.error(f"优化中止：{str(e)}")
             raise
         except Exception as e:
-            logger.error(f"优化失败：{str(e)}")
-            raise RuntimeError(f"优化失败：{str(e)}")
+            message = str(e)
+            logger.error(message if message.startswith("优化失败：") else f"优化失败：{message}")
+            if message.startswith("优化失败："):
+                raise
+            raise RuntimeError(f"优化失败：{message}") from e
 
     def _split_chunks(self, subtitle_dict: Dict[str, str]) -> List[Dict[str, str]]:
         """将字幕分割成块"""
@@ -470,6 +474,10 @@ class SubtitleOptimizer:
 
     def stop(self):
         """停止优化器"""
+        try:
+            atexit.unregister(self.stop)
+        except Exception:
+            pass
         if not self.is_running:
             return
 
@@ -482,3 +490,15 @@ class SubtitleOptimizer:
                 logger.error(f"关闭线程池时出错：{str(e)}")
             finally:
                 self.executor = None
+        client = getattr(self, "client", None)
+        if client is not None:
+            close = getattr(client, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception as e:
+                    logger.debug(f"关闭优化客户端失败：{e}")
+            try:
+                self.client = None
+            except Exception:
+                pass

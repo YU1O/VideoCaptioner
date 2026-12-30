@@ -52,6 +52,7 @@ class DubbingPipeline:
             index_tts_device=config.index_tts_device,
         )
         self.synthesizer = create_speech_synthesizer(speech_config)
+        self._cancel_event = threading.Event()
 
     def run(
         self,
@@ -64,6 +65,7 @@ class DubbingPipeline:
         text_track: str = "auto",
         callback: Optional[ProgressCallback] = None,
     ) -> DubbingResult:
+        self._cancel_event.clear()
         cb = callback or (lambda _progress, _message: None)
         out_audio = Path(output_audio_path)
         out_audio.parent.mkdir(parents=True, exist_ok=True)
@@ -93,12 +95,13 @@ class DubbingPipeline:
         completed_lock = threading.Lock()
         if self.config.provider == "index_tts":
             cb(10, "正在加载 IndexTTS 模型（首次可能需要 1～3 分钟）")
-        with ThreadPoolExecutor(max_workers=workers) as executor:
-            future_to_pos = {
-                executor.submit(self._process_segment, segment, work): pos
-                for pos, segment in enumerate(segments)
-            }
-            ordered: list[DubbingSegment | None] = [None] * total
+        executor = ThreadPoolExecutor(max_workers=workers)
+        future_to_pos = {
+            executor.submit(self._process_segment, segment, work): pos
+            for pos, segment in enumerate(segments)
+        }
+        ordered: list[DubbingSegment | None] = [None] * total
+        try:
             for future in as_completed(future_to_pos):
                 pos = future_to_pos[future]
                 segment = future.result()
@@ -107,6 +110,15 @@ class DubbingPipeline:
                     completed += 1
                     progress = 10 + int(completed / total * 75)
                 cb(progress, f"正在合成 {completed}/{total}")
+        except BaseException:
+            # 某句失败时取消尚未开始的句子，并等已开始的句子收尾后再释放临时目录
+            self._cancel_event.set()
+            for future in future_to_pos:
+                future.cancel()
+            executor.shutdown(wait=True, cancel_futures=True)
+            raise
+        else:
+            executor.shutdown(wait=True)
 
         segments = [seg for seg in ordered if seg is not None]
         segments = self._merge_overlapping_duplicates(segments, work)
@@ -171,6 +183,7 @@ class DubbingPipeline:
         callback: Optional[ProgressCallback] = None,
     ) -> DubbingResult:
         """纯文本朗读：整段文本原样一次交给引擎，不拆句、不加段间停顿、不处理视频。"""
+        self._cancel_event.clear()
         cb = callback or (lambda _progress, _message: None)
         content = (text or "").strip()
         if not content:
@@ -331,20 +344,40 @@ class DubbingPipeline:
         return work / f"{segment.index:04d}_raw.{ext}"
 
     def _process_segment(self, segment: DubbingSegment, work: Path) -> DubbingSegment:
+        if self._cancel_event.is_set():
+            return segment
         raw_path = self._raw_segment_path(segment, work)
-        reusable_raw = self.config.use_cache and self._valid_audio_path(raw_path)
-        if reusable_raw:
-            segment.synthesized_path = str(raw_path)
-            segment.synthesized_duration_ms = get_audio_duration_ms(segment.synthesized_path)
-            if self._needs_duration_retry(segment, segment.synthesized_duration_ms):
-                raw_path.unlink(missing_ok=True)
-                reusable_raw = False
-        if not reusable_raw:
-            segment.synthesized_path = self._synthesize_with_duration_retry(segment, raw_path)
-        segment.synthesized_path = self._apply_global_speed(segment, work)
-        segment.synthesized_duration_ms = get_audio_duration_ms(segment.synthesized_path)
+        synth_path: Optional[str] = None
+        duration_ms: Optional[int] = None
+        if self.config.use_cache and raw_path.exists() and raw_path.stat().st_size > 0:
+            try:
+                cached_duration = get_audio_duration_ms(str(raw_path))
+            except Exception:
+                cached_duration = None
+            if cached_duration is not None:
+                if self._needs_duration_retry(segment, cached_duration):
+                    raw_path.unlink(missing_ok=True)
+                else:
+                    synth_path = str(raw_path)
+                    duration_ms = cached_duration
+        if synth_path is None or duration_ms is None:
+            synth_path, duration_ms = self._synthesize_with_duration_retry(
+                segment, raw_path
+            )
+        if self._cancel_event.is_set():
+            return segment
+        segment.synthesized_path = synth_path
+        segment.synthesized_duration_ms = duration_ms
+
+        sped_path = self._apply_global_speed(segment, work)
+        if sped_path != segment.synthesized_path:
+            segment.synthesized_path = sped_path
+            segment.synthesized_duration_ms = get_audio_duration_ms(sped_path)
         segment.fitted_path = self._fit_segment(segment, work)
-        segment.fitted_duration_ms = get_audio_duration_ms(segment.fitted_path)
+        if segment.fitted_path != segment.synthesized_path:
+            segment.fitted_duration_ms = get_audio_duration_ms(segment.fitted_path)
+        else:
+            segment.fitted_duration_ms = segment.synthesized_duration_ms
         return segment
 
     def _apply_global_speed(self, segment: DubbingSegment, work: Path) -> str:
@@ -358,8 +391,11 @@ class DubbingPipeline:
         change_tempo(segment.synthesized_path, str(out_path), factor)
         return str(out_path)
 
-    def _synthesize_with_duration_retry(self, segment: DubbingSegment, raw_path: Path) -> str:
+    def _synthesize_with_duration_retry(
+        self, segment: DubbingSegment, raw_path: Path
+    ) -> tuple[str, int]:
         last_path = ""
+        last_duration = 0
         original_style = segment.style_prompt
         for attempt in range(3):
             raw_path.unlink(missing_ok=True)
@@ -379,10 +415,10 @@ class DubbingPipeline:
                 )
             )
             last_path = result.output_path
-            duration_ms = get_audio_duration_ms(last_path)
-            if not self._needs_duration_retry(segment, duration_ms):
-                return last_path
-        return last_path
+            last_duration = get_audio_duration_ms(last_path)
+            if not self._needs_duration_retry(segment, last_duration):
+                return last_path, last_duration
+        return last_path, last_duration
 
     def _needs_duration_retry(self, segment: DubbingSegment, duration_ms: int) -> bool:
         # 本地 IndexTTS 与付费云端接口不做整句重试；超出部分交给时间轴贴合/截断。
@@ -401,10 +437,11 @@ class DubbingPipeline:
         if self.config.provider == "edge":
             return "mp3"
         fmt = str(self.config.response_format or "mp3").lower()
-        allowed = ("mp3", "opus", "wav", "flac", "aac")
         if self.config.provider == "openai":
-            return fmt if fmt in allowed else "mp3"
-        return fmt if fmt in allowed + ("pcm",) else "mp3"
+            allowed = ("mp3", "opus", "wav", "flac", "aac")
+        else:
+            allowed = ("mp3", "opus", "wav", "pcm")
+        return fmt if fmt in allowed else "mp3"
 
     @staticmethod
     def _provider_response_format(
@@ -415,7 +452,9 @@ class DubbingPipeline:
         if config.provider == "edge":
             return "mp3"
         fmt = str(config.response_format or "mp3").lower()
-        if config.provider == "openai" and fmt == "pcm":
+        if config.provider == "openai":
+            if fmt in ("mp3", "opus", "aac", "flac", "wav"):
+                return fmt  # type: ignore[return-value]
             return "mp3"
         if fmt in ("mp3", "opus", "wav", "pcm"):
             return fmt  # type: ignore[return-value]
@@ -439,6 +478,9 @@ class DubbingPipeline:
                 self.config.response_format,
                 self.config.index_tts_model_version,
                 self.config.index_tts_language,
+                self.config.index_tts_home
+                if self.config.provider == "index_tts"
+                else "",
             ]
         )
         return hashlib.md5(raw.encode("utf-8")).hexdigest()[:16]

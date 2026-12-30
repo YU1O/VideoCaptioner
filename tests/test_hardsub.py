@@ -208,6 +208,45 @@ class HardsubPipelineTests(unittest.TestCase):
         )
         self.assertEqual(state["max_active"], 2)
 
+    def test_cancel_discards_pending_ocr_batch(self):
+        class CountingEngine(_FakeEngine):
+            def __init__(self, texts):
+                super().__init__(texts)
+                self.calls = 0
+
+            def recognize(self, image):
+                self.calls += 1
+                return super().recognize(image)
+
+        engine = CountingEngine({1: "第一句"})
+        state = {"seen": 0}
+        interval = 0.3
+
+        def frames():
+            for i in range(10):
+                state["seen"] = i + 1
+                yield i * interval, _marker_frame(1)
+
+        with (
+            patch.object(P, "probe_dimensions", lambda _p: (W, H, 25.0, 10 * interval)),
+            patch.object(P, "iter_roi_rgb", lambda _p, _roi, _iv: frames()),
+            patch.object(P, "_is_blank", lambda g, _thr: int(g[0, 0]) == 0),
+            patch.object(P, "_changed", lambda a, b, _thr: True),
+        ):
+            cfg = HardsubConfig(
+                video_path="x.mp4",
+                roi=(0, 0, W, H),
+                roi_is_manual=True,
+                sample_interval=interval,
+            )
+            data = P.extract_hardsub(
+                cfg,
+                engine,
+                should_cancel=lambda: state["seen"] >= 2,
+            )
+        self.assertEqual(engine.calls, 0)
+        self.assertEqual(len(data), 0)
+
 
 class _FakeDetEngine(OcrEngine):
     def __init__(self, boxes_per_frame):

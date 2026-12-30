@@ -207,11 +207,13 @@ def extract_hardsub(
 
     prev: Optional[np.ndarray] = None
     prev_kind: Optional[str] = None
+    cancelled = False
     try:
         for t, frame in iter_roi_rgb(
             config.video_path, roi, config.sample_interval
         ):
             if should_cancel is not None and should_cancel():
+                cancelled = True
                 break
             gray = frame[:, :, 1]
             if _is_blank(gray, blank_pixels):
@@ -243,7 +245,7 @@ def extract_hardsub(
             ):
                 flush_batch()
 
-        if batch_events:
+        if batch_events and not cancelled:
             flush_batch()
         finalize()
     finally:

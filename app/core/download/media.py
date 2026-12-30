@@ -66,8 +66,10 @@ def sanitize_filename(name: str, replacement: str = "_") -> str:
     if len(sanitized) > 255:
         base, ext = os.path.splitext(sanitized)
         sanitized = base[: 255 - len(ext)] + ext
-    if os.path.splitext(sanitized)[0].upper() in _WINDOWS_RESERVED:
-        sanitized = f"{sanitized}_"
+    head, dot, rest = sanitized.partition(".")
+    if head.rstrip(" ").upper() in _WINDOWS_RESERVED:
+        # Windows 保留名对任意扩展名都生效（CON.mp4 也打不开），把下划线加在扩展名前
+        sanitized = f"{head}_{dot}{rest}"
     return sanitized or "default_filename"
 
 
@@ -176,6 +178,8 @@ class MediaDownloader:
                 try:
                     return self._download_bilibili_fallback()
                 except Exception as fallback_exc:
+                    # 取消时保留取消异常本身，不被包装成“备用接口下载失败”
+                    self._cancel_check()
                     raise RuntimeError(
                         f"B 站备用接口下载失败：{fallback_exc}"
                     ) from fallback_exc
@@ -385,6 +389,8 @@ class MediaDownloader:
             video_file_path = self._resolve_video_path(
                 video_work_dir, info_dict, ydl
             )
+            if not video_file_path:
+                raise RuntimeError("下载完成但未找到视频文件，请检查输出目录")
             subtitle_file_path = (
                 self._resolve_subtitle_path(
                     video_work_dir, info_dict, subtitle_language, proxy
@@ -417,11 +423,20 @@ class MediaDownloader:
         video_work_dir = Path(self.target_dir) / safe_title
         video_work_dir.mkdir(parents=True, exist_ok=True)
         filename = f"{sanitize_filename(safe_title)[:160]}.mp4"
+
+        def cancel_requested() -> bool:
+            try:
+                self._cancel_check()
+            except Exception:
+                return True
+            return False
+
         video_file_path = download_bilibili_via_api(
             self.url,
             str(video_work_dir),
             filename=filename,
             on_progress=self._on_progress,
+            cancel_check=cancel_requested,
             info=info,
         )
         logger.info("B 站备用接口下载完成: %s", video_file_path)

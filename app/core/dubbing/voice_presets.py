@@ -16,6 +16,7 @@ from app.common.local_paths import get_voice_presets_dir
 
 PRESET_AUDIO_EXTENSIONS = (".wav", ".mp3", ".flac", ".m4a", ".ogg", ".opus")
 _INVALID_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_MAX_PRESET_STEM_LENGTH = 80
 _RESERVED_NAMES = {
     "CON",
     "PRN",
@@ -69,6 +70,10 @@ def normalize_preset_name(name: str, source_suffix: str = ".wav") -> str:
     if not stem:
         raise ValueError("预设名称不能为空")
     stem = re.sub(r"\s+", " ", stem)
+    if len(stem) > _MAX_PRESET_STEM_LENGTH:
+        stem = stem[:_MAX_PRESET_STEM_LENGTH].rstrip(" .")
+    if not stem:
+        raise ValueError("预设名称不能为空")
     if stem.upper() in _RESERVED_NAMES:
         stem += "_voice"
     return f"{stem}{suffix}"

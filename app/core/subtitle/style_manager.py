@@ -6,12 +6,30 @@ Both CLI and UI import from here.
 
 import json
 import logging
+import re
 from dataclasses import asdict, dataclass
 from enum import Enum
 from pathlib import Path
 from typing import List, Optional
 
 logger = logging.getLogger(__name__)
+
+_INVALID_STYLE_NAME_CHARS = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_MAX_STYLE_NAME_LENGTH = 80
+
+
+def validate_style_name(name: str) -> Optional[str]:
+    """校验字幕样式名可作为安全的文件名片段；合法返回 None，否则返回原因。"""
+    text = (name or "").strip()
+    if not text:
+        return "样式名称不能为空"
+    if len(text) > _MAX_STYLE_NAME_LENGTH:
+        return f"样式名称不能超过 {_MAX_STYLE_NAME_LENGTH} 个字符"
+    if text in {".", ".."} or text.endswith((".", " ")):
+        return "样式名称不能以点或空格结尾"
+    if _INVALID_STYLE_NAME_CHARS.search(text):
+        return '样式名称不能包含 < > : " / \\ | ? * 等特殊字符'
+    return None
 
 
 class StyleMode(Enum):
@@ -305,7 +323,7 @@ def load_style(
     """
     if styles_dir is None:
         styles_dir = _default_styles_dir()
-    if not styles_dir.exists():
+    if validate_style_name(name) is not None or not styles_dir.exists():
         return None
 
     # Try exact filename: <name>.json

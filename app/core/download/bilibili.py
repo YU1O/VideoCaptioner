@@ -31,6 +31,18 @@ _BILIBILI_HOSTS = {
     "www.b23.tv",
 }
 _VIDEO_PATH_RE = re.compile(r"/video/(BV[0-9A-Za-z]+|av\d+)", re.IGNORECASE)
+_WINDOWS_RESERVED = {
+    "CON",
+    "PRN",
+    "AUX",
+    "NUL",
+    *(f"COM{i}" for i in range(1, 10)),
+    *(f"LPT{i}" for i in range(1, 10)),
+}
+
+
+class DownloadCancelled(RuntimeError):
+    """用户主动取消下载（不应当作 CDN 故障继续重试）。"""
 
 
 def _new_session() -> requests.Session:
@@ -253,8 +265,14 @@ def sanitize_filename(name: str, replacement: str = "_") -> str:
     forbidden = r'<>:"/\\|?*'
     value = re.sub(f"[{re.escape(forbidden)}]", replacement, name or "")
     value = re.sub(r"[\0-\31]", "", value).rstrip(" .")
+    if not value:
+        value = "MyVideo"
+    head, dot, rest = value.partition(".")
+    if head.rstrip(" ").upper() in _WINDOWS_RESERVED:
+        head = f"{head}_"
+        value = f"{head}{dot}{rest}"
     if len(value) > 160:
-        value = value[:160]
+        value = value[:160].rstrip(" .")
     if not value:
         value = "MyVideo"
     return value
@@ -294,7 +312,7 @@ def _stream_to_file(
             with open(part, "wb") as f:
                 for chunk in resp.iter_content(chunk_size=1024 * 1024):
                     if cancel_check and cancel_check():
-                        raise RuntimeError("下载已取消")
+                        raise DownloadCancelled("下载已取消")
                     if not chunk:
                         continue
                     f.write(chunk)
@@ -349,6 +367,8 @@ def download_bilibili_via_api(
         dest = Path(target_dir) / dest_name
         errors = []
         for index, candidate in enumerate(play_info["urls"]):
+            if cancel_check and cancel_check():
+                raise DownloadCancelled("下载已取消")
             try:
                 logger.info(
                     "B 站 API 回退下载（线路 %d/%d）: %s",
@@ -366,6 +386,8 @@ def download_bilibili_via_api(
                         timeout=max(60, timeout),
                     )
                 )
+            except DownloadCancelled:
+                raise
             except Exception as exc:
                 errors.append(str(exc))
                 logger.warning("B 站线路 %d 下载失败: %s", index + 1, exc)

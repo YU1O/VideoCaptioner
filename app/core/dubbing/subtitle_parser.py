@@ -57,6 +57,12 @@ def split_speaker(text: str) -> tuple[str, str]:
         if match:
             speaker = match.group("speaker").strip()
             content = match.group("text").strip()
+            if (
+                pattern is _COLON_SPEAKER_RE
+                and re.fullmatch(r"\d+(?:\.\d+)?", speaker)
+            ):
+                # “12:30 出发”之类的时间/数字不应误判为说话人
+                continue
             if speaker and content:
                 return speaker, content
     return "default", cleaned

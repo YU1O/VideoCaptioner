@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -77,6 +78,7 @@ class TTSVoicePreviewThread(QThread):
         self.style_prompt = style_prompt
 
     def run(self):
+        out_dir: Path | None = None
         try:
             synth = create_speech_synthesizer(self.config)
             out_dir = Path(tempfile.mkdtemp(prefix="vc-tts-preview-"))
@@ -93,4 +95,7 @@ class TTSVoicePreviewThread(QThread):
             result = synth.synthesize(request)
             self.finished.emit(result.output_path)
         except Exception as exc:  # noqa: BLE001
+            # 失败时不留空的预览临时目录；成功后由界面在下次试听/关闭时清理。
+            if out_dir is not None:
+                shutil.rmtree(out_dir, ignore_errors=True)
             self.error.emit(str(exc))
