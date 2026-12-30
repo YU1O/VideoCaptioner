@@ -25,7 +25,7 @@
 | 上游基线 | `df59289`（对应上游 `v1.3.3`，2025-03-03；本地 `v1.3.3` 树哈希与之一致） |
 | 已筛选到 | 上游 `v2.0.0`（2026-12-30）；含 `v1.4.2..v2.0.0` 全部 104 个提交，其中上次已覆盖到 `95842ec` |
 | 上次筛选日期 | 2026-12-30 |
-| 本地对应提交 | `local-asr-bridge` 最新提交（最近一批：2.0 第五批“单遍圆角合成与字幕渲染加固”） |
+| 本地对应提交 | `local-asr-bridge` 最新提交（最近一批：本地 CLI 薄适配层与 Faster Whisper auto 设备对齐） |
 | 下次筛选命令 | `git -C C:\Projects\VideoCaptioner -c http.proxy=http://127.0.0.1:7897 fetch upstream --tags`，然后 `git -C C:\Projects\VideoCaptioner log --no-merges --reverse --oneline v2.0.0..upstream/master` |
 
 每次筛选完成后，把“已筛选到”更新为新的 `upstream/master` 提交（并记录日期、本地对应提交和本次结论）；如果上游历史再次被重写，则先按新的上游 tag/树核对基线。
@@ -37,6 +37,7 @@
 | `app\` | `C:\Tools\VideoCaptioner\app\` | 应用源码 |
 | `prep\` | `C:\Tools\VideoCaptioner\prep\` | 音频预处理脚本与过滤器；`prep\models\` 是运行时模型目录，同步时保护不覆盖、不清理 |
 | `main.py` | `C:\Tools\VideoCaptioner\_pystand_static.int` | 程序入口 |
+| `cli.py` | `C:\Tools\VideoCaptioner\cli.py` | 命令行薄适配层入口 |
 | `scripts\` | 不同步 | 开发/同步工具 |
 | `docs\` | 不同步 | 文档 |
 | `resource\` | 不同步 | 安装目录 `resource\translations` 为 `zh_HK`（`.qm/.ts`），仓库为 `zh_TW`；`resource\bin` 为运行时二进制，暂不自动覆盖 |
@@ -98,6 +99,8 @@
 
 - `scripts\sync-to-installed.ps1`：把仓库代码同步到安装目录
 - `docs\fork-upstream.md`：本说明
+- `app\cli\`、`cli.py`、`docs\cli.md`：本地旧架构上的命令行薄适配层
+- `app\cli` 复用 `TaskFactory` 与现有任务线程；Faster Whisper 的 `auto` 设备选项与 Qwen3/MOSS 对齐，优先 CUDA、不可用时回退 CPU
 
 ## 路径配置
 
@@ -132,7 +135,7 @@
 
 脚本特性：
 
-- 同步 `app\`、`prep\`（保护 `prep\models\`）和 `main.py` → `_pystand_static.int`
+- 同步 `app\`、`prep\`（保护 `prep\models\`）、`main.py` → `_pystand_static.int`、`cli.py` → `cli.py`
 - 忽略 `__pycache__` / `.pyc`，复制 `.py` 后清理对应旧缓存
 - 文本文件仅换行符（LF/CRLF）不同时视为未变化，不重复覆盖
 - 不会改动 `runtime\`、`resource\`、`AppData\` 和模型

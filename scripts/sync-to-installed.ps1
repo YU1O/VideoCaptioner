@@ -193,6 +193,7 @@ if (-not (Test-Path -LiteralPath $RepoRoot -PathType Container)) {
 $sourceAppDir = Join-Path $RepoRoot 'app'
 $sourcePrepDir = Join-Path $RepoRoot 'prep'
 $sourceMain = Join-Path $RepoRoot 'main.py'
+$sourceCli = Join-Path $RepoRoot 'cli.py'
 $sourceSubtitleStyleDir = Join-Path $RepoRoot 'resource\subtitle_style'
 $sourceFontsDir = Join-Path $RepoRoot 'resource\fonts'
 if (-not (Test-Path -LiteralPath (Join-Path $sourceAppDir 'config.py'))) {
@@ -221,6 +222,9 @@ if (Test-Path -LiteralPath $sourcePrepDir -PathType Container) {
 }
 if (Test-Path -LiteralPath $sourceMain -PathType Leaf) {
     $results += Sync-SingleFile -SourceFile $sourceMain -DestFile (Join-Path $targetRoot '_pystand_static.int') -DisplayName 'main.py -> _pystand_static.int'
+}
+if (Test-Path -LiteralPath $sourceCli -PathType Leaf) {
+    $results += Sync-SingleFile -SourceFile $sourceCli -DestFile (Join-Path $targetRoot 'cli.py') -DisplayName 'cli.py'
 }
 if (Test-Path -LiteralPath $sourceSubtitleStyleDir -PathType Container) {
     $results += Sync-Directory -SourceDir $sourceSubtitleStyleDir -DestDir (Join-Path $targetRoot 'resource\subtitle_style') -DisplayPrefix 'resource\subtitle_style\'

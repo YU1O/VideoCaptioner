@@ -45,6 +45,64 @@ def is_rtx_50_series() -> bool:
     return False
 
 
+@lru_cache(maxsize=4)
+def _xxl_cuda_available(program: str) -> bool:
+    """检查 faster-whisper-xxl 是否能使用 CUDA。"""
+    try:
+        result = subprocess.run(
+            [program, "--checkcuda"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="ignore",
+            timeout=15,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        logger.debug("faster-whisper CUDA 检测失败: %s", e)
+        return False
+
+    if result.returncode != 0:
+        logger.debug("faster-whisper CUDA 检测返回 %s", result.returncode)
+        return False
+
+    output = f"{result.stdout}\n{result.stderr}"
+    match = re.search(r"CUDA device:\s*(\d+)", output, re.IGNORECASE)
+    if match:
+        return int(match.group(1)) > 0
+    return True
+
+
+def resolve_faster_whisper_device(device: str) -> tuple[str, str]:
+    """解析运行设备，返回 (实际设备, 程序名)。
+
+    auto 优先使用 faster-whisper-xxl 的 CUDA；xxl 不存在或 CUDA 不可用时回退 CPU，
+    此时若 xxl 存在仍优先使用 xxl（与原 cpu 分支行为一致）。
+    """
+    device = (device or "auto").strip().lower()
+    xxl_path = shutil.which("faster-whisper-xxl")
+
+    if device == "auto":
+        if xxl_path and _xxl_cuda_available(xxl_path):
+            return "cuda", "faster-whisper-xxl"
+        logger.info("未检测到可用的 faster-whisper CUDA，auto 回退到 CPU")
+        device = "cpu"
+
+    if device == "cpu":
+        if xxl_path:
+            return "cpu", "faster-whisper-xxl"
+        if not shutil.which("faster-whisper"):
+            raise OSError("faster-whisper程序未找到，请确保已经下载。")
+        return "cpu", "faster-whisper"
+
+    if device == "cuda":
+        if not xxl_path:
+            raise OSError("faster-whisper-xxl 程序未找到，请确保已经下载。")
+        return "cuda", "faster-whisper-xxl"
+
+    raise ValueError(f"不支持的 Faster Whisper 运行设备: {device}")
+
+
 class FasterWhisperASR(BaseASR):
     def __init__(
         self,
@@ -81,7 +139,7 @@ class FasterWhisperASR(BaseASR):
         self.faster_whisper_program = faster_whisper_program
         self.need_word_time_stamp = need_word_time_stamp
         self.language = language
-        self.device = device
+        self.device = (device or "auto").strip().lower()
         self.output_dir = output_dir
         self.output_format = output_format
 
@@ -117,19 +175,11 @@ class FasterWhisperASR(BaseASR):
             self.one_word = 0
             self.sentence = True
 
-        # 根据设备选择程序
-        if self.device == "cpu":
-            if shutil.which("faster-whisper-xxl"):
-                self.faster_whisper_program = "faster-whisper-xxl"
-            else:
-                if not shutil.which("faster-whisper"):
-                    raise OSError("faster-whisper程序未找到，请确保已经下载。")
-                self.faster_whisper_program = "faster-whisper"
-                self.vad_method = None
-        elif self.device == "cuda":
-            if not shutil.which("faster-whisper-xxl"):
-                raise OSError("faster-whisper-xxl 程序未找到，请确保已经下载。")
-            self.faster_whisper_program = "faster-whisper-xxl"
+        # 根据设备选择程序（auto 在此解析为 cuda/cpu）
+        self.device, program = resolve_faster_whisper_device(self.device)
+        self.faster_whisper_program = program
+        if self.faster_whisper_program == "faster-whisper":
+            self.vad_method = None
 
     def _build_command(self, audio_path: str) -> list[str]:
         """构建命令行参数"""

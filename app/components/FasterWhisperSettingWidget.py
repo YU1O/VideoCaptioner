@@ -755,8 +755,8 @@ class FasterWhisperSettingWidget(QWidget):
             cfg.faster_whisper_device,
             FIF.IOT,
             self.tr("运行设备"),
-            self.tr("模型运行设备"),
-            ["cuda", "cpu"],
+            self.tr("模型运行设备（auto 优先 CUDA，不可用时回退 CPU）"),
+            ["auto", "cuda", "cpu"],
             self.setting_group,
         )
         # _, available_devices = check_faster_whisper_exists()

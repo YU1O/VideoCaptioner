@@ -50,10 +50,10 @@ class TaskFactory:
         return int(style.line_gap) if style is not None else 0
 
     @staticmethod
-    def get_rounded_style() -> dict:
+    def get_rounded_style(style_name: Optional[str] = None) -> dict:
         """获取圆角背景样式配置（优先读取当前选中的圆角样式文件）"""
         style = load_style(
-            cfg.subtitle_style_name.value, mode="rounded"
+            style_name or cfg.subtitle_style_name.value, mode="rounded"
         ) or load_style("default", mode="rounded")
         if style is not None:
             return style.to_rounded_dict()
