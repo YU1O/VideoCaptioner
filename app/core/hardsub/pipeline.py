@@ -6,8 +6,9 @@
 from __future__ import annotations
 
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 
@@ -28,6 +29,8 @@ _STABLE_CONF = 0.85
 _BOX_CENTER_TOL = 0.45
 _LINE_CENTER_TOL = 0.25
 _SECONDARY_LINE_RATIO = 0.8
+_OCR_BATCH_MAX_CANDIDATES = 8
+_OCR_BATCH_MAX_EVENTS = 24
 
 
 @dataclass
@@ -63,12 +66,19 @@ def default_bottom_roi(width: int, height: int) -> tuple[int, int, int, int]:
 
 def extract_hardsub(
     config: HardsubConfig,
-    engine: OcrEngine,
+    engine: OcrEngine | Sequence[OcrEngine],
     on_cue: Optional[OnCue] = None,
     on_progress: Optional[OnProgress] = None,
     should_cancel: Optional[ShouldCancel] = None,
 ) -> ASRData:
-    """跑完整提取，流式回调每条字幕，返回 ASRData。"""
+    """跑完整提取，流式回调每条字幕，返回 ASRData。
+
+    ``engine`` 可以是单个引擎或引擎列表；多个引擎时按顺序把 OCR 帧分批交给
+    各自线程并发识别，合并阶段仍严格按原始帧顺序执行，保证字幕时间轴不变。
+    """
+    engines = list(engine) if isinstance(engine, (list, tuple)) else [engine]
+    if not engines or any(item is None for item in engines):
+        raise ValueError("需要至少一个 OCR 引擎")
     dims = probe_dimensions(config.video_path)
     if dims is None:
         raise ValueError(f"无法读取视频信息：{config.video_path}")
@@ -86,14 +96,13 @@ def extract_hardsub(
             config.font_height
             if config.font_height is not None
             else _dominant_font_height(
-                engine, config.video_path, roi, config.center_tolerance
+                engines[0], config.video_path, roi, config.center_tolerance
             )
         )
         center_tol = config.center_tolerance
 
     cues: list[HardsubCue] = []
     active: Optional[HardsubCue] = None
-    prev: Optional[np.ndarray] = None
     ocr_calls = 0
     last_emit_pct = -1
 
@@ -111,70 +120,169 @@ def extract_hardsub(
                 on_cue(active)
         active = None
 
-    for t, frame in iter_roi_rgb(config.video_path, roi, config.sample_interval):
-        if should_cancel is not None and should_cancel():
-            break
-        gray = frame[:, :, 1]
+    pool = (
+        ThreadPoolExecutor(
+            max_workers=len(engines), thread_name_prefix="hardsub-ocr"
+        )
+        if len(engines) > 1
+        else None
+    )
+    batch_events: list[tuple[str, float, int, int]] = []
+    batch_frames: list[np.ndarray] = []
 
-        if _is_blank(gray, blank_pixels):
-            if active is not None:
-                finalize()
-            prev = gray
-            _emit(on_progress, t, duration, len(cues), ocr_calls)
-            continue
+    def flush_batch() -> None:
+        nonlocal active, ocr_calls, last_emit_pct
+        if not batch_events:
+            return
+        results = _ocr_batch(engines, pool, batch_frames)
+        for kind, t, ocr_index, frame_width in batch_events:
+            if kind == "blank":
+                if active is not None:
+                    finalize()
+                _emit(on_progress, t, duration, len(cues), ocr_calls)
+                continue
+            if kind == "same":
+                if active is not None:
+                    active.end = t
+                continue
+            if kind == "same_candidate":
+                if active is not None:
+                    active.end = t
+                    if not active.stable_ocr:
+                        active.stable_ocr = True
+                        ocr_calls += 1
+                        slines = _lines_from_result(
+                            results[ocr_index],
+                            frame_width,
+                            config.conf_threshold,
+                            center_tol,
+                            font_height,
+                        )
+                        if slines:
+                            active.consider([s for s, _ in slines], _mean_score(slines))
+                continue
 
-        if prev is not None and active is not None and not _changed(prev, gray, change_pixels):
-            active.end = t
-            if not active.stable_ocr:
-                active.stable_ocr = True
-                ocr_calls += 1
-                slines = _read_lines(
-                    engine, frame, config.conf_threshold, center_tol, font_height
-                )
-                if slines:
-                    active.consider([s for s, _ in slines], _mean_score(slines))
-            prev = gray
-            continue
-
-        ocr_calls += 1
-        lines = _read_lines(engine, frame, config.conf_threshold, center_tol, font_height)
-        prev = gray
-        if not lines:
-            if active is not None:
-                finalize()
-            _emit(on_progress, t, duration, len(cues), ocr_calls)
-            continue
-
-        cand_lines = [line for line, _ in lines]
-        text_norm = _norm("".join(cand_lines))
-        score = sum(s for _, s in lines) / len(lines)
-
-        same_block = active is not None and t - active.end <= config.merge_gap
-        hard_cut = False
-        if same_block:
-            sim = _similar(text_norm, _norm("".join(active.lines)))
-            hard_cut = (
-                sim < config.text_sim_threshold
-                and score >= _STABLE_CONF
-                and active.score >= _STABLE_CONF
+            ocr_calls += 1
+            lines = _lines_from_result(
+                results[ocr_index],
+                frame_width,
+                config.conf_threshold,
+                center_tol,
+                font_height,
             )
+            if not lines:
+                if active is not None:
+                    finalize()
+                _emit(on_progress, t, duration, len(cues), ocr_calls)
+                continue
 
-        if same_block and not hard_cut:
-            active.end = t
-            active.consider(cand_lines, score)
-            active.stable_ocr = False
-        else:
-            finalize(next_start=t)
-            active = HardsubCue(start=t, end=t, lines=cand_lines, score=score)
+            cand_lines = [line for line, _ in lines]
+            text_norm = _norm("".join(cand_lines))
+            score = sum(s for _, s in lines) / len(lines)
 
-        pct = int(t / duration * 100) if duration > 0 else 0
-        if pct != last_emit_pct or on_progress is None:
-            last_emit_pct = pct
-            _emit(on_progress, t, duration, len(cues), ocr_calls)
+            same_block = active is not None and t - active.end <= config.merge_gap
+            hard_cut = False
+            if same_block:
+                sim = _similar(text_norm, _norm("".join(active.lines)))
+                hard_cut = (
+                    sim < config.text_sim_threshold
+                    and score >= _STABLE_CONF
+                    and active.score >= _STABLE_CONF
+                )
 
-    finalize()
+            if same_block and not hard_cut:
+                active.end = t
+                active.consider(cand_lines, score)
+                active.stable_ocr = False
+            else:
+                finalize(next_start=t)
+                active = HardsubCue(start=t, end=t, lines=cand_lines, score=score)
+
+            pct = int(t / duration * 100) if duration > 0 else 0
+            if pct != last_emit_pct or on_progress is None:
+                last_emit_pct = pct
+                _emit(on_progress, t, duration, len(cues), ocr_calls)
+        batch_events.clear()
+        batch_frames.clear()
+
+    prev: Optional[np.ndarray] = None
+    prev_kind: Optional[str] = None
+    try:
+        for t, frame in iter_roi_rgb(
+            config.video_path, roi, config.sample_interval
+        ):
+            if should_cancel is not None and should_cancel():
+                break
+            gray = frame[:, :, 1]
+            if _is_blank(gray, blank_pixels):
+                kind = "blank"
+                prev = gray
+                prev_kind = kind
+                batch_events.append((kind, float(t), -1, 0))
+            elif prev is not None and not _changed(prev, gray, change_pixels):
+                kind = "same_candidate" if prev_kind == "changed" else "same"
+                prev = gray
+                prev_kind = kind
+                if kind == "same_candidate":
+                    ocr_index = len(batch_frames)
+                    batch_frames.append(frame)
+                    batch_events.append((kind, float(t), ocr_index, frame.shape[1]))
+                else:
+                    batch_events.append((kind, float(t), -1, 0))
+            else:
+                kind = "changed"
+                prev = gray
+                prev_kind = kind
+                ocr_index = len(batch_frames)
+                batch_frames.append(frame)
+                batch_events.append((kind, float(t), ocr_index, frame.shape[1]))
+
+            if (
+                len(batch_frames) >= _OCR_BATCH_MAX_CANDIDATES
+                or len(batch_events) >= _OCR_BATCH_MAX_EVENTS
+            ):
+                flush_batch()
+
+        if batch_events:
+            flush_batch()
+        finalize()
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
+
     logger.info("硬字幕提取完成：%d 条字幕，OCR %d 次", len(cues), ocr_calls)
     return cues_to_asrdata(cues)
+
+
+def _ocr_batch(
+    engines: list[OcrEngine],
+    pool: Optional[ThreadPoolExecutor],
+    frames: list[np.ndarray],
+) -> list[list[OcrLine]]:
+    """并发识别一批帧，返回值严格按输入顺序排列。"""
+    if not frames:
+        return []
+    if len(engines) == 1 or pool is None:
+        return [engines[0].recognize(frame) for frame in frames]
+
+    results: list[list[OcrLine]] = [[] for _ in frames]
+    worker_count = len(engines)
+
+    def run_engine(engine: OcrEngine, items: list[tuple[int, np.ndarray]]) -> None:
+        for index, frame in items:
+            results[index] = engine.recognize(frame)
+
+    futures = []
+    for worker_idx, worker_engine in enumerate(engines):
+        items = [
+            (index, frames[index])
+            for index in range(worker_idx, len(frames), worker_count)
+        ]
+        if items:
+            futures.append(pool.submit(run_engine, worker_engine, items))
+    for future in futures:
+        future.result()
+    return results
 
 
 def cues_to_asrdata(cues: list[HardsubCue]) -> ASRData:
@@ -259,12 +367,28 @@ def _read_lines(
     font_height: Optional[float] = None,
 ) -> list[tuple[str, float]]:
     """OCR 一帧 → 居中的文字行 [(文本, 置信度)]，从上到下。"""
-    result = engine.recognize(image)
+    return _lines_from_result(
+        engine.recognize(image),
+        image.shape[1],
+        conf_threshold,
+        center_tolerance,
+        font_height,
+    )
+
+
+def _lines_from_result(
+    result: list[OcrLine],
+    image_width: int,
+    conf_threshold: float,
+    center_tolerance: float = 1.0,
+    font_height: Optional[float] = None,
+) -> list[tuple[str, float]]:
+    """把 OCR 原始行结果过滤成居中的文字行 [(文本, 置信度)]，从上到下。"""
     kept: list[OcrLine] = [ln for ln in result if ln.score >= conf_threshold and ln.text.strip()]
     if not kept:
         return []
     line_h = float(np.median([ln.height for ln in kept])) or 20.0
-    half_w = max(1.0, image.shape[1] / 2.0)
+    half_w = max(1.0, image_width / 2.0)
     kept.sort(key=lambda ln: ln.cy)
     rows: list[list[OcrLine]] = []
     for ln in kept:

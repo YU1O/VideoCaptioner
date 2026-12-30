@@ -151,7 +151,7 @@ class HardsubInterface(QWidget):
         self._duration = 0.0
         self._roi_manual = False
         self._font_height: Optional[float] = None
-        self._engine = None
+        self._engines: list = []
         self._engine_key: Optional[tuple] = None
         self._prepare_thread: Optional[HardsubPrepareThread] = None
         self._region_thread: Optional[HardsubRegionThread] = None
@@ -287,6 +287,19 @@ class HardsubInterface(QWidget):
         )
         self.langCombo.currentIndexChanged.connect(self._on_service_changed)
         row.addWidget(self.langCombo, 1)
+        side.addLayout(row)
+
+        row = QHBoxLayout()
+        row.addWidget(CaptionLabel("OCR 并发", panel))
+        self.workersCombo = ComboBox(panel)
+        self.workersCombo.addItems(["1 个进程", "2 个进程"])
+        try:
+            workers = int(cfg.get(cfg.paddleOcrWorkers))
+        except Exception:
+            workers = 2
+        self.workersCombo.setCurrentIndex(1 if workers >= 2 else 0)
+        self.workersCombo.currentIndexChanged.connect(self._on_workers_changed)
+        row.addWidget(self.workersCombo, 1)
         side.addLayout(row)
 
         side.addWidget(CaptionLabel("字幕区域（原始分辨率像素）", panel))
@@ -426,6 +439,15 @@ class HardsubInterface(QWidget):
         index = max(0, min(self.langCombo.currentIndex(), len(OCR_LANGUAGES) - 1))
         return OCR_LANGUAGES[index]
 
+    def _selected_workers(self) -> int:
+        return 2 if self.workersCombo.currentIndex() == 1 else 1
+
+    def _on_workers_changed(self, _index: int) -> None:
+        try:
+            cfg.set(cfg.paddleOcrWorkers, self._selected_workers())
+        except Exception:
+            pass
+
     def _update_service_label(self) -> None:
         cfg_dir = str(cfg.paddleOcrDir.value or "").strip()
         home = str(resolve_paddle_ocr_home(cfg_dir or None))
@@ -493,26 +515,31 @@ class HardsubInterface(QWidget):
         self._update_service_label()
 
     # ------------------------------------------------------------------ 引擎/线程
-    def _ensure_engine(self):
+    def _ensure_engines(self, count: int = 1):
         cfg_dir = str(cfg.paddleOcrDir.value or "").strip() or None
         device = self._selected_device()
         lang = self._selected_lang()
         key = (cfg_dir, device, lang)
-        if self._engine is not None and self._engine_key == key:
-            return self._engine
-        self._close_engine()
-        problem = paddle_ocr_ready(cfg_dir)
-        if problem:
-            raise RuntimeError(problem)
-        self._engine = create_paddle_ocr_engine(home=cfg_dir, device=device, lang=lang)
-        self._engine_key = key
-        return self._engine
+        if not self._engines or self._engine_key != key:
+            self._close_engine()
+            problem = paddle_ocr_ready(cfg_dir)
+            if problem:
+                raise RuntimeError(problem)
+            self._engine_key = key
+        while len(self._engines) < count:
+            self._engines.append(
+                create_paddle_ocr_engine(home=cfg_dir, device=device, lang=lang)
+            )
+        return list(self._engines[:count])
+
+    def _ensure_engine(self):
+        return self._ensure_engines(1)[0]
 
     def _close_engine(self) -> None:
-        engine = self._engine
-        self._engine = None
+        engines = self._engines
+        self._engines = []
         self._engine_key = None
-        if engine is not None:
+        for engine in engines:
             try:
                 engine.close()
             except Exception:
@@ -526,6 +553,7 @@ class HardsubInterface(QWidget):
         self.modeCombo.setEnabled(not busy)
         self.deviceCombo.setEnabled(not busy)
         self.langCombo.setEnabled(not busy)
+        self.workersCombo.setEnabled(not busy)
         self.startBtn.setEnabled(not busy and bool(self._video_path))
         self.cancelBtn.setEnabled(busy and self._extract_thread is not None)
         self.toSubtitleBtn.setEnabled(not busy and self.table.rowCount() > 0)
@@ -659,7 +687,8 @@ class HardsubInterface(QWidget):
             )
             return
         try:
-            engine = self._ensure_engine()
+            workers = self._selected_workers()
+            engines = self._ensure_engines(workers)
         except Exception as exc:  # noqa: BLE001
             self._show_error("OCR 服务不可用", str(exc))
             return
@@ -681,7 +710,7 @@ class HardsubInterface(QWidget):
             f"正在提取硬字幕（{mode.value}，{config.sample_interval:.2f}s/帧）..."
         )
         self._set_busy(True)
-        self._extract_thread = HardsubExtractThread(config, engine, self)
+        self._extract_thread = HardsubExtractThread(config, engines, self)
         self._extract_thread.progress.connect(self._on_progress_ui)
         self._extract_thread.cue_ready.connect(self._append_cue)
         self._extract_thread.result_ready.connect(self._on_extract_result)

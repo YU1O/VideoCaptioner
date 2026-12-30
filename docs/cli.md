@@ -115,6 +115,7 @@ cli.py extract-hardsub video.mp4 -o out.srt
 | `--no-auto-region` | 跳过自动区域检测，直接使用底部默认字幕区域 |
 | `--ocr-device` / `--device` | Paddle-OCR 设备：`gpu:0`（默认）/ `cpu`（`cuda`、`auto` 也映射为 `gpu:0`） |
 | `--ocr-lang` | OCR 语言：`ch`（默认，PP-OCRv6，中/英/日文，含繁体中文）/ `korean`（PP-OCRv5，韩文） |
+| `--ocr-workers` | OCR 并发进程数：`1`（省显存）或 `2`（默认，约 1.5 倍识别速度，多占约 1GB 显存） |
 | `--paddle-ocr-dir` | Paddle-OCR 项目目录（含 `bridge.py` 与 `.venv`） |
 | `-o, --output` | 输出字幕文件（默认视频旁 `{stem}.hardsub.srt`） |
 

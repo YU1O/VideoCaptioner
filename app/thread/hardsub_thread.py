@@ -83,7 +83,7 @@ class HardsubExtractThread(QThread):
     def __init__(
         self,
         config: HardsubConfig,
-        engine: OcrEngine,
+        engine,
         parent=None,
     ) -> None:
         super().__init__(parent)

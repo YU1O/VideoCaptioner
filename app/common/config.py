@@ -412,6 +412,12 @@ class Config(QConfig):
         "ch",
         OptionsValidator(["ch", "korean"]),
     )
+    paddleOcrWorkers = OptionsConfigItem(
+        "Hardsub",
+        "PaddleOcrWorkers",
+        2,
+        OptionsValidator([1, 2]),
+    )
 
     # ------------------- 更新配置 -------------------
     checkUpdateAtStartUp = ConfigItem(

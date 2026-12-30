@@ -3,6 +3,8 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -57,6 +59,26 @@ class _ScriptedEngine(OcrEngine):
 
     def detect(self, image):
         return []
+
+
+class _SlowCountingEngine(_FakeEngine):
+    def __init__(self, texts, lock, state):
+        super().__init__(texts)
+        self._lock = lock
+        self._state = state
+
+    def recognize(self, image):
+        with self._lock:
+            self._state["active"] += 1
+            self._state["max_active"] = max(
+                self._state["max_active"], self._state["active"]
+            )
+        try:
+            time.sleep(0.04)
+            return super().recognize(image)
+        finally:
+            with self._lock:
+                self._state["active"] -= 1
 
 
 def _marker_frame(marker):
@@ -151,6 +173,40 @@ class HardsubPipelineTests(unittest.TestCase):
         )
         self.assertEqual(len(data), 1)
         self.assertEqual(data.segments[0].text, "今天我们讲矩阵和向量")
+
+    def test_pipeline_parallel_engines_preserve_result_and_overlap(self):
+        markers = [0, 1, 1, 0, 2, 2, 0, 3, 3, 0, 4, 4, 0]
+        texts = {1: "第一句", 2: "第二句", 3: "第三句", 4: "第四句"}
+        frames = [_marker_frame(m) for m in markers]
+        interval = 0.3
+        lock = threading.Lock()
+        state = {"active": 0, "max_active": 0}
+        engines = [
+            _SlowCountingEngine(texts, lock, state),
+            _SlowCountingEngine(texts, lock, state),
+        ]
+        with (
+            patch.object(P, "probe_dimensions", lambda _p: (W, H, 25.0, len(frames) * interval)),
+            patch.object(
+                P,
+                "iter_roi_rgb",
+                lambda _p, _roi, _iv: ((i * interval, f) for i, f in enumerate(frames)),
+            ),
+            patch.object(P, "_is_blank", lambda g, _thr: int(g[0, 0]) == 0),
+            patch.object(P, "_changed", lambda a, b, _thr: int(a[0, 0]) != int(b[0, 0])),
+        ):
+            cfg = HardsubConfig(
+                video_path="x.mp4",
+                roi=(0, 0, W, H),
+                roi_is_manual=True,
+                sample_interval=interval,
+            )
+            data = P.extract_hardsub(cfg, engines)
+
+        self.assertEqual(
+            [s.text for s in data], ["第一句", "第二句", "第三句", "第四句"]
+        )
+        self.assertEqual(state["max_active"], 2)
 
 
 class _FakeDetEngine(OcrEngine):
@@ -304,6 +360,8 @@ class HardsubCliTests(unittest.TestCase):
                 "cpu",
                 "--ocr-lang",
                 "korean",
+                "--ocr-workers",
+                "2",
                 "--no-auto-region",
                 "-o",
                 "out.srt",
@@ -312,6 +370,7 @@ class HardsubCliTests(unittest.TestCase):
         self.assertEqual(args.command, "extract-hardsub")
         self.assertEqual(args.mode, "accurate")
         self.assertEqual(args.ocr_lang, "korean")
+        self.assertEqual(args.ocr_workers, 2)
         self.assertEqual(cli_main._parse_roi_arg(args.roi), (10, 20, 300, 80))
         self.assertEqual(cli_main._resolve_hardsub_device(args.ocr_device), "cpu")
         with self.assertRaises(cli_main.CliError):

@@ -748,10 +748,21 @@ def _cmd_extract_hardsub(args) -> int:
     ).strip()
     if lang not in OCR_LANGUAGES:
         raise CliError(f"OCR 语言仅支持：{', '.join(OCR_LANGUAGES)}")
-    engine = create_paddle_ocr_engine(home=explicit_dir, device=device, lang=lang)
+    workers_value = getattr(args, "ocr_workers", None)
+    if workers_value is None:
+        workers_value = getattr(cfg, "paddleOcrWorkers", None)
+        workers_value = getattr(workers_value, "value", workers_value) or 2
+    workers = int(workers_value)
+    if workers not in (1, 2):
+        raise CliError("--ocr-workers 仅支持 1 或 2")
+    engines = [
+        create_paddle_ocr_engine(home=explicit_dir, device=device, lang=lang)
+        for _ in range(workers)
+    ]
+    engine = engines[0]
     try:
         if not getattr(args, "quiet", False):
-            engine.warmup()
+            engines[0].warmup()
         if roi is None and not args.no_auto_region:
             printer = _make_progress_printer(prefix="检测字幕区域 ")
             print("检测字幕区域...", flush=True)
@@ -775,7 +786,7 @@ def _cmd_extract_hardsub(args) -> int:
         if getattr(args, "verbose", False):
             print(
                 f"引擎: {engine.name}  模式: {mode.value}  抽帧间隔: "
-                f"{hardsub_cfg.sample_interval:.2f}s  ROI: "
+                f"{hardsub_cfg.sample_interval:.2f}s  并发: {workers}  ROI: "
                 f"{hardsub_cfg.roi or '底部默认带'}",
                 flush=True,
             )
@@ -785,9 +796,10 @@ def _cmd_extract_hardsub(args) -> int:
         def on_progress(progress) -> None:
             printer(progress.percent, f"{progress.cue_count} 条")
 
-        data = extract_hardsub(hardsub_cfg, engine, on_progress=on_progress)
+        data = extract_hardsub(hardsub_cfg, engines, on_progress=on_progress)
     finally:
-        engine.close()
+        for item in engines:
+            item.close()
 
     if not data.has_data():
         raise CliError(
@@ -1029,6 +1041,12 @@ def build_parser():
         "--ocr-lang",
         choices=["ch", "korean"],
         help="OCR 语言模型（默认沿用应用设置，ch=PP-OCRv6 中/英/日文，korean=PP-OCRv5 韩文）",
+    )
+    p.add_argument(
+        "--ocr-workers",
+        type=int,
+        choices=[1, 2],
+        help="OCR 并发进程数（1 或 2；默认沿用应用设置，通常为 2）",
     )
     p.add_argument(
         "--paddle-ocr-dir",

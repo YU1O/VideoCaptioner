@@ -275,9 +275,9 @@ def iter_roi_rgb(
     stderr_thread.start()
 
     # 解码和 OCR 重叠：后台线程持续从 ffmpeg 管道读帧，交给有界队列；
-    # 主线程在 OCR 时 ffmpeg 可以继续软件解码后面的抽样帧。
+    # 队列留出约一个 OCR 批次的预读量，双进程 OCR 时解码不会立刻被堵住。
     frame_queue: "queue.Queue[Optional[tuple[float, np.ndarray]]]" = queue.Queue(
-        maxsize=4
+        maxsize=16
     )
     stop_event = threading.Event()
 

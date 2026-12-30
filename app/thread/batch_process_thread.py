@@ -50,7 +50,7 @@ class BatchProcessThread(QThread):
         self.is_running = False
         self.factory = TaskFactory()
         self.threads = []  # 保存所有创建的线程
-        self._hardsub_engine = None
+        self._hardsub_engines = []
 
     def _snapshot_transcribe_task(self, task: BatchTask) -> None:
         if task.transcribe_task is not None:
@@ -373,14 +373,32 @@ class BatchProcessThread(QThread):
             with self.task_queue.mutex:
                 self.task_queue.queue.clear()
 
-    def _close_hardsub_engine(self) -> None:
-        engine = self._hardsub_engine
-        self._hardsub_engine = None
-        if engine is not None:
+    def _close_hardsub_engines(self) -> None:
+        engines = self._hardsub_engines
+        self._hardsub_engines = []
+        for engine in engines:
             try:
                 engine.close()
             except Exception:
                 pass
+
+    def _ensure_hardsub_engines(self):
+        from app.core.ocr import create_paddle_ocr_engine
+
+        try:
+            workers = int(cfg.get(cfg.paddleOcrWorkers))
+        except Exception:
+            workers = 2
+        workers = 2 if workers >= 2 else 1
+        if not self._hardsub_engines:
+            cfg_dir = str(cfg.paddleOcrDir.value or "").strip() or None
+            device = str(cfg.paddleOcrDevice.value or "gpu:0")
+            lang = str(getattr(cfg, "paddleOcrLang", None).value or "ch")
+            for _ in range(workers):
+                self._hardsub_engines.append(
+                    create_paddle_ocr_engine(home=cfg_dir, device=device, lang=lang)
+                )
+        return list(self._hardsub_engines)
 
     def _handle_hardsub_task(self, batch_task: BatchTask):
         """批量硬字幕提取：自动检测字幕区，按标准抽帧密度输出 .hardsub.srt。"""
@@ -388,17 +406,10 @@ class BatchProcessThread(QThread):
         from app.core.hardsub.frames import probe_dimensions
         from app.core.hardsub.pipeline import default_bottom_roi, extract_hardsub
         from app.core.hardsub.region import detect_subtitle_region
-        from app.core.ocr import create_paddle_ocr_engine
 
         file_path = batch_task.file_path
-        if self._hardsub_engine is None:
-            cfg_dir = str(cfg.paddleOcrDir.value or "").strip() or None
-            device = str(cfg.paddleOcrDevice.value or "gpu:0")
-            lang = str(getattr(cfg, "paddleOcrLang", None).value or "ch")
-            self._hardsub_engine = create_paddle_ocr_engine(
-                home=cfg_dir, device=device, lang=lang
-            )
-        engine = self._hardsub_engine
+        engines = self._ensure_hardsub_engines()
+        engine = engines[0]
         try:
             dims = probe_dimensions(file_path)
             if dims is None:
@@ -435,7 +446,7 @@ class BatchProcessThread(QThread):
                 self.task_progress.emit(file_path, progress_offset, "识别硬字幕")
                 return extract_hardsub(
                     hardsub_cfg,
-                    engine,
+                    engines,
                     on_progress=lambda p: self.task_progress.emit(
                         file_path,
                         progress_offset + int(p.percent * (100 - progress_offset) / 100),
@@ -463,7 +474,7 @@ class BatchProcessThread(QThread):
         finally:
             # 队列空闲或已停止时释放 OCR 进程，避免长期占用显存与内存
             if not self.is_running or self.task_queue.empty():
-                self._close_hardsub_engine()
+                self._close_hardsub_engines()
 
     def stop_all(self):
         self.is_running = False
