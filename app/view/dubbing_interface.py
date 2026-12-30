@@ -70,6 +70,7 @@ class DubbingInterface(QWidget):
         self._load_values()
         self._bind_signals()
         self._apply_provider_visibility()
+        self._apply_model_visibility()
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -215,7 +216,8 @@ class DubbingInterface(QWidget):
 
         lang_row = QHBoxLayout()
         lang_row.setSpacing(10)
-        lang_row.addWidget(BodyLabel("朗读语言", self.indexPanel))
+        self.langLabel = BodyLabel("朗读语言", self.indexPanel)
+        lang_row.addWidget(self.langLabel)
         self.langCombo = ComboBox(self.indexPanel)
         self.langCombo.addItems(_LANG_LABELS)
         lang_row.addWidget(self.langCombo)
@@ -362,6 +364,20 @@ class DubbingInterface(QWidget):
             else "使用参考音频克隆音色，无需联网付费"
         )
 
+    def _apply_model_visibility(self) -> None:
+        """IndexTTS 2.5 支持 5 种语言；2.0 只支持中英文，不显示语言下拉。"""
+        version = _MODEL_VALUES[max(0, self.modelCombo.currentIndex())]
+        is_v25 = version == "2.5"
+        self.langLabel.setVisible(is_v25)
+        self.langCombo.setVisible(is_v25)
+        common = "首次试听/配音会加载模型（首次可能需要 1～3 分钟）；模型使用 Index-TTS 自己的虚拟环境，不会装入 VideoCaptioner 运行时。"
+        if is_v25:
+            self.indexHint.setText(
+                "IndexTTS 2.5 支持中文、英文、日语、西班牙语和阿拉伯语。" + common
+            )
+        else:
+            self.indexHint.setText("IndexTTS 2.0 仅支持中文和英文。" + common)
+
     def _on_provider_changed(self, _index: int) -> None:
         cfg.set(cfg.dubbing_provider, self._provider())
         self._apply_provider_visibility()
@@ -377,6 +393,7 @@ class DubbingInterface(QWidget):
     def _on_index_model_changed(self, index: int) -> None:
         if 0 <= index < len(_MODEL_VALUES):
             cfg.set(cfg.dubbing_index_tts_model, _MODEL_VALUES[index])
+        self._apply_model_visibility()
 
     def _on_ref_audio_edited(self) -> None:
         cfg.set(cfg.dubbing_index_tts_ref_audio, self.refAudioEdit.text().strip())

@@ -106,7 +106,7 @@ cli.py dub sub.srt --video video.mp4 --provider index-tts --ref-audio voice.wav
 | `--ref-audio` | 本地 IndexTTS 参考音频（建议 5～15 秒清晰人声） |
 | `--index-tts-dir` | Index-TTS 项目目录（默认 `C:\AI\Index-TTS`） |
 | `--index-tts-version` | `2.5`（默认）或 `2` |
-| `--lang` | IndexTTS 朗读语言：`auto` / `zh` / `en` / `ja` / `es` / `ar` |
+| `--lang` | IndexTTS 朗读语言：`auto` / `zh` / `en` / `ja` / `es` / `ar`（仅 2.5 生效；2.0 只支持中文和英文，不需要指定） |
 | `--text-track` | `auto`（优先译文）/ `source` / `target` |
 | `--timing` | `balanced`（默认，按时长变速贴合）/ `none` |
 | `--max-speed` | 变速贴合最大加速倍率，默认 `2.0` |
