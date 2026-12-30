@@ -160,7 +160,6 @@ class DubbingCoreTests(unittest.TestCase):
                 voice="zh-CN-XiaoxiaoNeural",
                 use_cache=False,
                 fit_mode="tempo",
-                stretch_to_fit=True,
                 tts_workers=2,
             )
             out = root / "out.wav"
@@ -181,10 +180,82 @@ class DubbingCoreTests(unittest.TestCase):
             duration = get_audio_duration_ms(str(out))
             self.assertGreaterEqual(duration, 2900)
             self.assertLessEqual(duration, 3150)
-            # 合成 0.6s，目标 1s，短于目标时应用 atempo 放慢
-            self.assertLess(result.segments[0].speed_factor, 1.0)
+            # 合成 0.6s，短于目标 1s：保持自然语速，不再放慢填满字幕时长
+            self.assertEqual(result.segments[0].speed_factor, 1.0)
             self.assertEqual(progress[-1][0], 100)
             self.assertTrue((root / "work" / "dubbing_report.json").is_file())
+
+    def test_timing_fit_speeds_up_only_slight_overrun(self):
+        from app.core.dubbing.pipeline import DubbingPipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            raw = write_tone(root / "raw.wav", 440, 1000)
+            config = DubbingConfig(
+                fit_mode="tempo",
+                max_speed=1.35,
+                target_padding_ms=80,
+            )
+            pipeline = object.__new__(DubbingPipeline)
+            pipeline.config = config
+
+            short = DubbingSegment(
+                1, 0, 1000, "短句",
+                synthesized_path=str(raw),
+                synthesized_duration_ms=600,
+            )
+            self.assertEqual(pipeline._fit_segment(short, root), str(raw))
+            self.assertEqual(short.speed_factor, 1.0)
+
+            # 目标 920ms、原始 1000ms：约 1.087 倍，允许小幅加速
+            slight = DubbingSegment(
+                2, 0, 1000, "略长",
+                synthesized_path=str(raw),
+                synthesized_duration_ms=1000,
+            )
+            fitted = pipeline._fit_segment(slight, root)
+            self.assertNotEqual(fitted, str(raw))
+            self.assertAlmostEqual(slight.speed_factor, 1000 / 920, places=3)
+
+            # 原始 1600ms 需要约 1.74 倍，超过上限：保持原速，不硬压
+            too_long = DubbingSegment(
+                3, 0, 1000, "太长",
+                synthesized_path=str(raw),
+                synthesized_duration_ms=1600,
+            )
+            self.assertEqual(pipeline._fit_segment(too_long, root), str(raw))
+            self.assertEqual(too_long.speed_factor, 1.0)
+
+    def test_pipeline_warns_on_large_overrun_without_extreme_speedup(self):
+        from app.core.dubbing.pipeline import DubbingPipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            srt = root / "in.srt"
+            srt.write_text(
+                "1\n00:00:00,000 --> 00:00:01,000\n这句太长了\n",
+                encoding="utf-8",
+            )
+            fake = FakeSynth(duration_ms=1600)
+            config = DubbingConfig(
+                provider="edge",
+                voice="zh-CN-XiaoxiaoNeural",
+                use_cache=False,
+                fit_mode="tempo",
+                tts_workers=1,
+            )
+            with patch(
+                "app.core.dubbing.pipeline.create_speech_synthesizer",
+                return_value=fake,
+            ):
+                result = DubbingPipeline(config).run(
+                    str(srt),
+                    str(root / "out.wav"),
+                    work_dir=str(root / "work"),
+                )
+            self.assertEqual(result.segments[0].speed_factor, 1.0)
+            self.assertGreaterEqual(result.segments[0].fitted_duration_ms, 1500)
+            self.assertTrue(any("超出目标时长" in w for w in result.warnings))
 
     def test_mux_video_with_dubbed_audio(self):
         with tempfile.TemporaryDirectory() as tmp:

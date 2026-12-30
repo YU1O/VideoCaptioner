@@ -311,8 +311,10 @@ class DubbingInterface(QWidget):
         layout.setColumnStretch(0, 1)
         layout.setColumnStretch(1, 1)
 
-        self.fitCheck = CheckBox("按时长自动变速贴合", card)
-        self.fitCheck.setToolTip("让每句配音的时长尽量贴合字幕时间轴（可能加速或放慢语速）")
+        self.fitCheck = CheckBox("超时自动适度加速", card)
+        self.fitCheck.setToolTip(
+            "短句保持自然语速；仅在超过字幕时间时小幅加速（最高约 1.35 倍），超出过多则保持原速并提示"
+        )
         layout.addWidget(self.fitCheck, 0, 0)
 
         self.rewriteCheck = CheckBox("用 LLM 压缩过长台词", card)

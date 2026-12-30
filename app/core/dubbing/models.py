@@ -84,9 +84,9 @@ class DubbingConfig:
     speaker_profiles: dict[str, SpeakerProfile] = field(default_factory=dict)
     style_prompt: str = ""
     fit_mode: FitMode = "tempo"
-    max_speed: float = 2.0
-    stretch_to_fit: bool = True
-    min_speed: float = 0.5
+    max_speed: float = 1.35
+    stretch_to_fit: bool = False
+    min_speed: float = 1.0
     target_padding_ms: int = 80
     rewrite_too_long: bool = False
     rewrite_threshold: float = 1.15

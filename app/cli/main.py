@@ -1065,12 +1065,12 @@ def _add_dub_options(parser):
     parser.add_argument(
         "--timing",
         choices=["balanced", "none"],
-        help="时长贴合：balanced=变速贴合原字幕时间轴；none=不调整速度",
+        help="时长贴合：balanced=短句保持自然语速，超时小幅加速；none=不调整速度",
     )
     parser.add_argument(
         "--max-speed",
         type=float,
-        help="变速贴合的最大加速倍率（默认 2.0）",
+        help="超时贴合的最大加速倍率（默认 1.35；所需倍率超过时保持原速）",
     )
     mix_group = parser.add_mutually_exclusive_group()
     mix_group.add_argument(

@@ -108,8 +108,8 @@ cli.py dub sub.srt --video video.mp4 --provider index-tts --ref-audio voice.wav
 | `--index-tts-version` | `2.5`（默认）或 `2` |
 | `--lang` | IndexTTS 朗读语言：`auto` / `zh` / `en` / `ja` / `es` / `ar`（仅 2.5 生效；2.0 只支持中文和英文，不需要指定） |
 | `--text-track` | `auto`（优先译文）/ `source` / `target` |
-| `--timing` | `balanced`（默认，按时长变速贴合）/ `none` |
-| `--max-speed` | 变速贴合最大加速倍率，默认 `2.0` |
+| `--timing` | `balanced`（默认，短句保持自然语速，超时小幅加速）/ `none` |
+| `--max-speed` | 超时贴合的最大加速倍率，默认 `1.35`；所需倍率超过该值时保持原速并提示 |
 | `--mix-original` / `--no-mix-original` | 混入原声 / 替换原声 |
 | `--original-volume` | 混音时原声音量（`0`～`1`） |
 | `--rewrite` / `--no-rewrite` | 是否用当前 LLM 压缩过长台词（只改配音，不改字幕） |

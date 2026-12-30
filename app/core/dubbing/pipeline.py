@@ -185,19 +185,13 @@ class DubbingPipeline:
         target_ms = max(100, segment.target_duration_ms - self.config.target_padding_ms)
         synth_ms = segment.synthesized_duration_ms
         if synth_ms <= target_ms:
-            if not self.config.stretch_to_fit:
-                segment.speed_factor = 1.0
-                return source
-            factor = max(synth_ms / target_ms, self.config.min_speed)
-            if factor >= 0.999:
-                segment.speed_factor = 1.0
-                return source
-            segment.speed_factor = factor
-            out_path = work_dir / f"{segment.index:04d}_fit.wav"
-            change_tempo(source, str(out_path), factor)
-            return str(out_path)
-
-        factor = min(synth_ms / target_ms, self.config.max_speed)
+            segment.speed_factor = 1.0
+            return source
+        factor = synth_ms / target_ms
+        if factor > self.config.max_speed:
+            # 超出太多时不强行压到夸张的倍率，保持自然语速并在时间轴检查中提示。
+            segment.speed_factor = 1.0
+            return source
         segment.speed_factor = factor
         out_path = work_dir / f"{segment.index:04d}_fit.wav"
         change_tempo(source, str(out_path), factor)
