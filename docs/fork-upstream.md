@@ -277,6 +277,16 @@
   - `app/thread/video_download_thread.py` 给 yt-dlp 注入匿名 buvid；捕获 B 站 412/403 后改走 API 回退；补充 `noplaylist`、超时/重试、`writesubtitles`、合并提示、TED/YouTube 403 兼容重试；字幕 sidecar 只认 srt/ass/vtt（忽略 `.danmaku.xml`），修正语言匹配与直链重下逻辑。上游完整 `core/download` 下载引擎不搬。
 - 测试与验证：更新 `tests/test_translate.py`、`tests/test_subtitle_style.py`，新增 `tests/test_download.py`；全量 9 个测试文件通过；同步到 `C:\Tools\VideoCaptioner` 后完成哈希校验、安装版导入、真实 ffmpeg ASS 预览/视频合成冒烟、主窗口启动验证；B 站公共 API 实测可取得视频信息和直链。
 
+### 2026-12-30 选择性回迁 2.0 第三批：像素宽度断行
+
+- `e3aeaa5` 字幕像素宽度换行重构（适配本地旧 `app/` 结构；短边缩放、`max_width`/`align`、预览缓存已在上一批落地）：
+  - `font_utils.py` 的 ASS/PIL 字号换算比改为从 `get_font()` 实际加载到的字体文件读取 metrics，不再按字体家族名 glob 文件名；修复家族名与文件名不同时误用默认 1.448 导致低估文本宽度的问题。
+  - `subtitle/text_utils.py` 重写为统一 token 断行：以 PIL 实测像素宽为准，先贪心求最少行数、再在行数内平衡；CJK 逐字可断、西文单词不拆、超长 URL 硬切，避头尾标点不落行首/行尾；字符间距计入测量。
+  - `subtitle/ass_utils.py` 的 ASS 自动换行覆盖 CJK、西文、混排，可用宽度按 `PlayResX - MarginL - MarginR` 计算并尊重 Dialogue 行边距覆写（0 回退样式边距），预留 2% 安全余量；已有 `\N` 或 `{\...}` 样式标签的文本不处理。
+  - `subtitle/rounded_renderer.py` 行高统一用固定模板串 `"测试Ag"` 测量，与块高估算一致；断行测量与绘制都计入 `letter_spacing`，圆角气泡宽度不超出 `max_width`。
+  - 旧版入口 `app/core/utils/ass_auto_wrap.py` 改为委托 `app/core/subtitle/ass_utils.py`，默认硬字幕和旧预览路径也使用同一套像素断行。
+- 测试与验证：更新 `tests/test_subtitle_style.py`，新增 `tests/test_text_wrap.py`（12 项）；全量 10 个测试文件共 112 项通过；同步到 `C:\Tools\VideoCaptioner`（5 个文件）并校验哈希；安装版运行时在 1080x1920 / 1920x1080 下对中文、英文、混排、URL 做 ASS 与圆角预览共 16 项、ASS/圆角/旧硬字幕视频合成 3 项，检查输出帧边缘无高亮溢出像素。
+
 ## 选择性回迁上游的工作流
 
 ### 1. 确认工作区干净并更新上游引用

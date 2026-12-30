@@ -95,7 +95,10 @@ def render_text_block(
         line_offsets.append(bbox[1])  # 记录垂直偏移，用于居中对齐
 
     max_width = max(w for w, h in line_sizes)
-    line_height = max(h for w, h in line_sizes)
+    # 行高用固定模板串，与 calc_block_height 的块高估算取同一值——
+    # 按各行自身 bbox 取高会随内容（有无下伸部）抖动，背景框和文字错位
+    template_bbox = font.getbbox("测试Ag")
+    line_height = template_bbox[3] - template_bbox[1]
     total_height = line_height * len(texts) + style.line_spacing * (len(texts) - 1)
 
     # 绘制共享背景（按 align 在可用区域内对齐）

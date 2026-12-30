@@ -142,7 +142,7 @@ class StyleRenderingTest(unittest.TestCase):
         path = resolve_font_path("Noto Sans SC")
         self.assertTrue(path and Path(path).is_file())
         font = get_font(28, "Noto Sans SC")
-        lines = wrap_text("这是一段需要自动换行的中文字幕文本", font, 200, 10)
+        lines = wrap_text("这是一段需要自动换行的中文字幕文本", font, 200, spacing=10)
         self.assertGreater(len(lines), 1)
 
     def test_legacy_chinese_font_alias_resolves(self):
