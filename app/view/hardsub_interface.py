@@ -171,6 +171,13 @@ class HardsubInterface(QWidget):
         self._set_roi_controls_enabled(False)
         self._update_service_label()
 
+    @staticmethod
+    def _setting_label(text: str, parent: QWidget) -> CaptionLabel:
+        label = CaptionLabel(text, parent)
+        label.setMinimumWidth(72)
+        label.setAlignment(Qt.AlignVCenter | Qt.AlignLeft)
+        return label
+
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
         outer = QVBoxLayout(self)
@@ -258,7 +265,7 @@ class HardsubInterface(QWidget):
 
         side.addWidget(BodyLabel("识别设置", panel))
         row = QHBoxLayout()
-        row.addWidget(CaptionLabel("抽帧密度", panel))
+        row.addWidget(self._setting_label("抽帧密度", panel))
         self.modeCombo = ComboBox(panel)
         self.modeCombo.addItems(["快速（0.5s）", "标准（0.3s）", "精确（0.2s）"])
         self.modeCombo.setCurrentIndex(1)
@@ -266,7 +273,7 @@ class HardsubInterface(QWidget):
         side.addLayout(row)
 
         row = QHBoxLayout()
-        row.addWidget(CaptionLabel("OCR 设备", panel))
+        row.addWidget(self._setting_label("OCR 设备", panel))
         self.deviceCombo = ComboBox(panel)
         self.deviceCombo.addItems(["GPU", "CPU"])
         self.deviceCombo.setCurrentIndex(
@@ -277,7 +284,7 @@ class HardsubInterface(QWidget):
         side.addLayout(row)
 
         row = QHBoxLayout()
-        row.addWidget(CaptionLabel("识别语言", panel))
+        row.addWidget(self._setting_label("识别语言", panel))
         self.langCombo = ComboBox(panel)
         for code in OCR_LANGUAGES:
             self.langCombo.addItem(OCR_LANGUAGE_LABELS.get(code, code))
@@ -290,7 +297,7 @@ class HardsubInterface(QWidget):
         side.addLayout(row)
 
         row = QHBoxLayout()
-        row.addWidget(CaptionLabel("OCR 并发", panel))
+        row.addWidget(self._setting_label("OCR 并发", panel))
         self.workersCombo = ComboBox(panel)
         self.workersCombo.addItems(["1 个进程", "2 个进程"])
         try:
@@ -302,6 +309,7 @@ class HardsubInterface(QWidget):
         row.addWidget(self.workersCombo, 1)
         side.addLayout(row)
 
+        side.addSpacing(2)
         side.addWidget(CaptionLabel("字幕区域（原始分辨率像素）", panel))
         roi_grid = QVBoxLayout()
         roi_grid.setSpacing(6)

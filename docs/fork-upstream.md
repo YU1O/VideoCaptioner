@@ -416,3 +416,12 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
 - 参考音频检查与试听：IndexTTS / SiliconFlow 参考音频框下方显示时长与 5～15 秒建议，提供“试听参考音频”按钮；时长用 ffmpeg 头信息探测，不整段解码。
 - 高级参数：配音页与 CLI 新增 `--speed`（0.5～2.0）、`--gain`（-10～10 dB）、`--style-prompt`、`--audio-mode replace|mix|duck`（配音时侧链闪避原声）以及云端 `--api-key` / `--api-base` / `--model`、`--clone-text`。
 - 测试与验证：`tests\test_dubbing.py` 扩展到 27 项（多说话人映射、云端配置、SiliconFlow 请求/克隆、Gemini PCM 封装与克隆拒绝、全局语速、CLI 参数、参考音频时长探测）；离屏验证配音页四个提供商面板与说话人列表。
+
+## 2026-12-31 音色预设、通用音色设计与配音页整理
+
+- 预设音色目录：`app\common\local_paths.py` 新增 `get_voice_presets_dir()`，默认指向程序目录下 `voice_presets`（可用 `VIDEO_CAPTIONER_VOICE_PRESETS_DIR` 覆盖）；`app\core\dubbing\voice_presets.py` 提供列出、名称清理、复制保存/覆盖、预设路径判断。安装版的 `voice_presets` 不属于同步脚本管理范围，更新程序不会清理用户音色。
+- 参考音频控件改为 `VoicePresetCombo`（`app\components\VoicePresetCombo.py`）：下拉读取预设目录，支持拖入外部音频与底部“浏览其他音频…”；配音页 IndexTTS / SiliconFlow 参考音频及多说话人参考音频共用。参考音频和 SiliconFlow 克隆文本不再写入持久配置，启动时默认清空；预设文件通过“保存为预设”手动存入目录。
+- 通用音色设计：新增 `app\core\voice_design\`（`VoiceDesignEngine` 抽象、注册表 `list_voice_design_engines/get_voice_design_engine/release_voice_design_engines`，以及首个引擎 `qwen3_tts_voicedesign`）。Qwen3-TTS 通过 `qwen3_tts_bridge.py` 使用 `C:\AI\Qwen3-Audio\.venv` 子进程加载 VoiceDesign 模型，不向安装版运行时引入 PyTorch；后续其他音色设计模型只需实现同一接口并注册。新增 `app\view\voice_design_dialog.py` 与 `app\thread\voice_design_thread.py`：填写音色描述/试听文本/语言生成试听音频，满意后手动点击“保存为预设”，不自动保存；关闭弹窗会释放模型显存。
+- 配音页整理：声音设置合并为“配音引擎与默认音色”卡片，参考音频行带试听/保存预设，通用工具行提供“设计新音色…”“打开预设音色目录”；“多说话人配音”仅在字幕检测到说话人标签时出现并默认折叠，“高级设置”默认折叠并显示当前语速/原声模式摘要；IndexTTS 目录收进带提示的运行设置行。
+- 硬字幕提取页小幅整理：识别设置各行的标签统一宽度与对齐，并在字幕区域前增加分组间距，不改变结果表高度与整页滚动行为。
+- 测试与验证：新增 `tests\test_voice_design.py` 8 项测试（预设目录/保存/名称清理、引擎注册与 Qwen3 运行时就绪检查）；全量 214 项测试通过；真实调用本机 Qwen3-TTS 生成试听 WAV 成功（首次含加载约 55 秒）；离屏验证预设下拉、说话人显示和音色设计弹窗。
