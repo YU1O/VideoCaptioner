@@ -287,6 +287,15 @@
   - 旧版入口 `app/core/utils/ass_auto_wrap.py` 改为委托 `app/core/subtitle/ass_utils.py`，默认硬字幕和旧预览路径也使用同一套像素断行。
 - 测试与验证：更新 `tests/test_subtitle_style.py`，新增 `tests/test_text_wrap.py`（12 项）；全量 10 个测试文件共 112 项通过；同步到 `C:\Tools\VideoCaptioner`（5 个文件）并校验哈希；安装版运行时在 1080x1920 / 1920x1080 下对中文、英文、混排、URL 做 ASS 与圆角预览共 16 项、ASS/圆角/旧硬字幕视频合成 3 项，检查输出帧边缘无高亮溢出像素。
 
+### 2026-12-30 选择性回迁 2.0 第四批：小修合集
+
+- `0a4515d` 剩余 ASR/翻译部分：WhisperAPI 兼容只返回顶层 `text`/`usage.seconds` 的 OpenAI 兼容端点并兜底单段；优先使用 `words` 字级时间戳；上传 WAV 字节时改用 `audio.wav` 与 `audio/wav`；并行翻译把空译文计入失败率，并让报错带上 `last_error`。
+- `2a2f8fe` 文本切分：拉丁连字符复合词与数值范围（`GPT-4`、`well-known`、`20-50`）保持完整，覆盖 `split_to_word_segments` 和空格语言判定。
+- `0b59bfb` 日志窗口：日志文件改为二进制按末尾读取，`errors="replace"` 解码；追加日志一次性插入并刷新位置；文件打不开时不再二次访问空句柄；修复无轮转大日志打开卡顿和逐行 repaint 开销。
+- `08e6348` 子进程解码：`whisper_cpp.py` 与 `subprocess_helper.py` 的文本管道补 `errors="replace"`。
+- `7ab1858` Windows 入口：`main.py` 在 Windows 上统一为 `subprocess.Popen` 注入 `CREATE_NO_WINDOW`，避免打包版运行时子进程闪控制台窗口。
+- 测试与验证：更新 `tests/test_backport_companions.py`、`tests/test_translate.py`；全量 10 个测试文件共 117 项通过；同步到 `C:\Tools\VideoCaptioner`（8 个文件）并在安装版运行时验证 WhisperAPI、连字符切分、非法 UTF-8 子进程输出、日志窗口非 UTF-8/缺失文件场景；真实启动安装版主窗口成功并关闭无残留。
+
 ## 选择性回迁上游的工作流
 
 ### 1. 确认工作区干净并更新上游引用

@@ -135,6 +135,11 @@ class BaseTranslator(ABC):
             try:
                 result = future.result()
                 translated_dict.update(result)
+                # 逐条容错的翻译器可能对失败条目返回空译文而非抛异常，
+                # 必须计入 failed_count，否则全部失败仍会静默产出空字幕。
+                failed_count += sum(
+                    1 for value in result.values() if not (value or "").strip()
+                )
             except Exception as e:
                 failed_chunk = future_to_chunk[future]
                 failed_count += len(failed_chunk)
@@ -147,8 +152,9 @@ class BaseTranslator(ABC):
         if failed_count > 0 and total_segments > 0:
             fail_rate = failed_count / total_segments
             if fail_rate >= 0.5:
+                detail = f"（{self.last_error}）" if self.last_error else ""
                 raise RuntimeError(
-                    f"翻译失败：{failed_count}/{total_segments} 段翻译失败（{fail_rate:.0%}），"
+                    f"翻译失败：{failed_count}/{total_segments} 段翻译失败（{fail_rate:.0%}）{detail}，"
                     "请检查 API Key、网络连接或模型配置"
                 )
             logger.warning(

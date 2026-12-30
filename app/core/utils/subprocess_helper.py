@@ -110,6 +110,7 @@ def run_process_with_stream_reader(
         "stderr": subprocess.PIPE,
         "text": True,
         "encoding": "utf-8",
+        "errors": "replace",
         "bufsize": 1,  # 行缓冲
     }
     default_kwargs.update(popen_kwargs)

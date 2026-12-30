@@ -45,10 +45,25 @@ class TextUtilsTest(unittest.TestCase):
     def test_space_separated_languages_and_word_count(self):
         self.assertTrue(is_space_separated_language("привет"))
         self.assertTrue(is_space_separated_language("hello"))
+        self.assertTrue(is_space_separated_language("GPT-4"))
+        self.assertTrue(is_space_separated_language("20-50"))
         self.assertFalse(is_space_separated_language("你好"))
         self.assertEqual(count_words("привет мир"), 2)
         self.assertEqual(count_words("hello world"), 2)
         self.assertEqual(count_words("你好世界"), 4)
+        self.assertEqual(count_words("GPT-4 well-known 20-50"), 3)
+
+    def test_split_to_word_segments_keeps_hyphenated_tokens(self):
+        from app.core.bk_asr.asr_data import ASRData
+
+        data = ASRData(
+            [ASRDataSeg("GPT-4 supports 20-50 well-known modes", 0, 4000)]
+        )
+        data.split_to_word_segments()
+        texts = [seg.text for seg in data.segments]
+        self.assertIn("GPT-4", texts)
+        self.assertIn("20-50", texts)
+        self.assertIn("well-known", texts)
 
     def test_preprocess_segments_adds_space_only_for_space_languages(self):
         segments = [
@@ -100,6 +115,52 @@ class WhisperApiTypeGuardTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "returned type error"):
             api._submit()
+
+    def test_top_level_text_without_segments_becomes_single_segment(self):
+        api = object.__new__(WhisperAPI)
+        api.need_word_time_stamp = False
+        segments = api._make_segments({"text": "你好世界", "duration": 2.5})
+        self.assertEqual(len(segments), 1)
+        self.assertEqual(segments[0].text, "你好世界")
+        self.assertEqual((segments[0].start_time, segments[0].end_time), (0, 2500))
+
+        empty_duration = api._make_segments({"text": "fallback"})
+        self.assertEqual(empty_duration[0].end_time, 3000)
+
+    def test_word_timestamps_used_when_requested(self):
+        api = object.__new__(WhisperAPI)
+        api.need_word_time_stamp = True
+        segments = api._make_segments(
+            {
+                "words": [{"word": "hi", "start": 0.1, "end": 0.4}],
+                "segments": [{"text": "hi there", "start": 0, "end": 1}],
+            }
+        )
+        self.assertEqual(len(segments), 1)
+        self.assertEqual(segments[0].text, "hi")
+
+    def test_wav_upload_uses_wav_filename_and_mime(self):
+        captured = {}
+        api = object.__new__(WhisperAPI)
+        api.language = "en"
+        api.prompt = ""
+        api.need_word_time_stamp = False
+        api.base_url = "https://example.com/v1"
+        api.model = "whisper-1"
+        api.file_binary = b"RIFF\x00\x00\x00\x00WAVEfmt "
+        api.client = SimpleNamespace(
+            audio=SimpleNamespace(
+                transcriptions=SimpleNamespace(
+                    create=lambda **kwargs: (
+                        captured.update(kwargs)
+                        or SimpleNamespace(to_dict=lambda: {"segments": []})
+                    )
+                )
+            )
+        )
+        api._submit()
+        self.assertEqual(captured["file"][0], "audio.wav")
+        self.assertEqual(captured["file"][2], "audio/wav")
 
 
 class TemporarySubtitleFileTest(unittest.TestCase):

@@ -167,6 +167,7 @@ class WhisperCppASR(BaseASR):
                     stderr=subprocess.PIPE,
                     text=True,
                     encoding="utf-8",
+                    errors="replace",
                     bufsize=1,
                 )
                 logger.info(f"whisper-cpp 进程已启动，PID: {self.process.pid}")

@@ -245,5 +245,28 @@ class GoogleTranslatorTest(unittest.TestCase):
         self.assertTrue(translator.last_error)
 
 
+class TranslationFailureAccountingTest(unittest.TestCase):
+    def test_empty_translations_count_as_failures_and_include_last_error(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from app.core.subtitle_processor.translate import BaseTranslator
+
+        class EmptyTranslator(BaseTranslator):
+            def _translate_chunk(self, subtitle_chunk):
+                return {key: "" for key in subtitle_chunk}
+
+        translator = object.__new__(EmptyTranslator)
+        translator.executor = ThreadPoolExecutor(max_workers=1)
+        translator.is_running = True
+        translator.retry_times = 1
+        translator.update_callback = None
+        translator.last_error = "上游返回空结果"
+        try:
+            with self.assertRaisesRegex(RuntimeError, "上游返回空结果"):
+                translator._parallel_translate([{"1": "hello", "2": "world"}])
+        finally:
+            translator.executor.shutdown()
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,30 @@ from datetime import datetime
 project_root = os.path.dirname(os.path.abspath(__file__))
 sys.path.append(project_root)
 
+
+def _suppress_subprocess_console_windows():
+    """GUI 进程的所有子进程统一不弹控制台窗口（Windows）。
+
+    打包版主程序无控制台，任何缺 CREATE_NO_WINDOW 的子进程调用（含 pydub、
+    yt-dlp 等三方库内部）都会闪黑框；在入口统一注入，覆盖全部调用点。
+    """
+    if os.name != "nt":
+        return
+    import subprocess
+
+    original_init = subprocess.Popen.__init__
+
+    def patched_init(self, *args, **kwargs):
+        kwargs["creationflags"] = (
+            kwargs.get("creationflags") or 0
+        ) | subprocess.CREATE_NO_WINDOW
+        original_init(self, *args, **kwargs)
+
+    subprocess.Popen.__init__ = patched_init
+
+
+_suppress_subprocess_console_windows()
+
 # Fix Chinese path problem
 plugin_path = os.path.join(
     sys.prefix, "Lib", "site-packages", "PyQt5", "Qt5", "plugins"
