@@ -16,6 +16,7 @@ from PyQt5.QtWidgets import (
     QHBoxLayout,
     QHeaderView,
     QLabel,
+    QScrollArea,
     QSpinBox,
     QTableWidgetItem,
     QVBoxLayout,
@@ -172,7 +173,28 @@ class HardsubInterface(QWidget):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        # 整页可滚动：内容高度随窗口变化，窗口不够高时可向下滚动查看完整的识别结果区
+        self.scrollArea = QScrollArea(self)
+        self.scrollArea.setWidgetResizable(True)
+        self.scrollArea.setFrameShape(QFrame.NoFrame)
+        self.scrollArea.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scrollArea.setStyleSheet(
+            "QScrollArea { background: transparent; border: none; }"
+            "QScrollArea > QWidget > QWidget { background: transparent; }"
+        )
+        self.scrollWidget = QWidget()
+        self.scrollWidget.setObjectName("hardsubScrollWidget")
+        self.scrollWidget.setStyleSheet(
+            "#hardsubScrollWidget { background: transparent; }"
+        )
+        self.scrollArea.setWidget(self.scrollWidget)
+        outer.addWidget(self.scrollArea)
+
+        root = QVBoxLayout(self.scrollWidget)
         root.setContentsMargins(24, 18, 24, 16)
         root.setSpacing(12)
 
@@ -181,7 +203,7 @@ class HardsubInterface(QWidget):
         titles.setSpacing(3)
         self.titleLabel = SubtitleLabel("硬字幕提取", self)
         self.subtitleLabel = CaptionLabel(
-            "从视频画面中用本地 PaddleOCR（PP-OCRv6）提取烧录字幕，可校对后导出 SRT/ASS/VTT", self
+            "从视频画面中用本地 PaddleOCR 提取烧录字幕，可校对后导出 SRT/ASS/VTT", self
         )
         self.subtitleLabel.setWordWrap(True)
         titles.addWidget(self.titleLabel)
@@ -343,7 +365,7 @@ class HardsubInterface(QWidget):
             QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
         )
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.table.setMinimumHeight(260)
+        self.table.setMinimumHeight(460)
         root.addWidget(self.table, 1)
         self.exportBtn.setEnabled(False)
         self.deleteBtn.setEnabled(False)
@@ -453,6 +475,14 @@ class HardsubInterface(QWidget):
             parent=self,
         )
 
+    def _on_progress_ui(self, pct, message: Optional[str] = None) -> None:
+        value = max(0, min(100, int(pct)))
+        self.progressBar.setValue(value)
+        if self._busy:
+            self.startBtn.setText(f"提取中 {value}%")
+        if message:
+            self.statusLabel.setText(message)
+
     def _on_service_changed(self, _index: int) -> None:
         self._close_engine()
         try:
@@ -490,6 +520,7 @@ class HardsubInterface(QWidget):
 
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
+        self.startBtn.setText("提取中 0%" if busy else "开始提取")
         self.pickBtn.setEnabled(not busy)
         self.ocrDirBtn.setEnabled(not busy)
         self.modeCombo.setEnabled(not busy)
@@ -585,7 +616,7 @@ class HardsubInterface(QWidget):
         self.progressBar.setValue(0)
         self._region_thread = HardsubRegionThread(self._video_path, engine, 20, self)
         self._region_thread.progress.connect(
-            lambda pct, _msg: self.progressBar.setValue(int(pct))
+            lambda pct, _msg: self._on_progress_ui(pct)
         )
         self._region_thread.detected.connect(self._on_region_detected)
         self._region_thread.error.connect(self._on_region_error)
@@ -651,9 +682,7 @@ class HardsubInterface(QWidget):
         )
         self._set_busy(True)
         self._extract_thread = HardsubExtractThread(config, engine, self)
-        self._extract_thread.progress.connect(
-            lambda pct, msg: (self.progressBar.setValue(int(pct)), self.statusLabel.setText(msg))
-        )
+        self._extract_thread.progress.connect(self._on_progress_ui)
         self._extract_thread.cue_ready.connect(self._append_cue)
         self._extract_thread.result_ready.connect(self._on_extract_result)
         self._extract_thread.error.connect(self._on_extract_error)
