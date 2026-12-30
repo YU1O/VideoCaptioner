@@ -273,45 +273,100 @@ def iter_roi_rgb(
         target=_drain_stderr, name="hardsub-ffmpeg-stderr", daemon=True
     )
     stderr_thread.start()
-    k = 0
-    last_t: Optional[float] = None
+
+    # 解码和 OCR 重叠：后台线程持续从 ffmpeg 管道读帧，交给有界队列；
+    # 主线程在 OCR 时 ffmpeg 可以继续软件解码后面的抽样帧。
+    frame_queue: "queue.Queue[Optional[tuple[float, np.ndarray]]]" = queue.Queue(
+        maxsize=4
+    )
+    stop_event = threading.Event()
+
+    def _produce_frames() -> None:
+        k = 0
+        last_t: Optional[float] = None
+        try:
+            while not stop_event.is_set():
+                raw = _read_exact(proc.stdout, frame_bytes)
+                if raw is None:
+                    break
+                try:
+                    pts = pts_queue.get(timeout=10.0)
+                except queue.Empty:
+                    pts = None
+                    if k == 0:
+                        detail = "\n".join(stderr_tail[-10:])
+                        logger.warning(
+                            "ffmpeg 未返回帧时间戳%s",
+                            f"：{detail}" if detail else "",
+                        )
+                if pts is None:
+                    pts = (
+                        (last_t + out_interval)
+                        if last_t is not None
+                        else k * out_interval
+                    )
+                pts = max(0.0, float(pts))
+                if last_t is not None and pts < last_t:
+                    # 极少数损坏容器 PTS 回跳时保持单调，避免字幕时间轴倒退
+                    pts = last_t
+                last_t = pts
+                frame = np.frombuffer(raw, np.uint8).reshape(h, w, 3)
+                while not stop_event.is_set():
+                    try:
+                        frame_queue.put((pts, frame), timeout=0.2)
+                        break
+                    except queue.Full:
+                        continue
+                k += 1
+        except Exception as exc:  # noqa: BLE001
+            if not stop_event.is_set():
+                logger.debug("抽帧后台线程结束：%s", exc)
+        finally:
+            while True:
+                try:
+                    frame_queue.put_nowait(None)
+                    break
+                except queue.Full:
+                    try:
+                        frame_queue.get_nowait()
+                    except queue.Empty:
+                        pass
+
+    producer_thread = threading.Thread(
+        target=_produce_frames, name="hardsub-ffmpeg-frames", daemon=True
+    )
+    producer_thread.start()
     try:
         while True:
-            raw = _read_exact(proc.stdout, frame_bytes)
-            if raw is None:
-                break
             try:
-                pts = pts_queue.get(timeout=10.0)
+                item = frame_queue.get(timeout=0.5)
             except queue.Empty:
-                pts = None
-                if k == 0:
-                    detail = "\n".join(stderr_tail[-10:])
-                    logger.warning(
-                        "ffmpeg 未返回帧时间戳%s", f"：{detail}" if detail else ""
-                    )
-            if pts is None:
-                pts = (last_t + out_interval) if last_t is not None else k * out_interval
-            pts = max(0.0, float(pts))
-            if last_t is not None and pts < last_t:
-                # 极少数损坏容器 PTS 回跳时保持单调，避免字幕时间轴倒退
-                pts = last_t
-            last_t = pts
-            frame = np.frombuffer(raw, np.uint8).reshape(h, w, 3)
-            yield pts, frame
-            k += 1
+                if not producer_thread.is_alive():
+                    break
+                continue
+            if item is None:
+                break
+            yield item
     finally:
+        stop_event.set()
+        try:
+            if proc.poll() is None:
+                proc.terminate()
+        except Exception:  # noqa: BLE001
+            pass
         try:
             proc.stdout.close()
         except Exception:  # noqa: BLE001
             pass
         try:
+            producer_thread.join(timeout=2.0)
             if proc.poll() is None:
-                proc.terminate()
+                proc.kill()
             proc.wait(timeout=2)
         except Exception:  # noqa: BLE001
             try:
                 proc.kill()
-            except Exception:
+            except Exception:  # noqa: BLE001
                 pass
         stderr_thread.join(timeout=1.0)
         try:

@@ -385,3 +385,5 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
 - 安装版运行时新增依赖 `numpy`（`runtime\python.exe -m pip install numpy`）；Paddle-OCR 的模型与虚拟环境仍留在原项目目录。
 - `extract-hardsub` 默认自动检测字幕区并输出 `{stem}.hardsub.srt`；`--roi` 手动区域时所见即所得，不做居中/字号过滤。
 - 抽帧时间戳改用 ffmpeg `showinfo` 返回的真实 PTS，修复 VFR / 非整数帧率视频长片后半段越跑越早的问题；字幕文本补汉英边界空格；GUI 提取完成后自动保存原视频目录的 `{stem}.hardsub.srt`，编辑后 1 秒防抖回写，关闭前强制落盘，同时仍可继续校对和另存导出。
+- 后续收尾：硬字幕结果按钮“送入字幕优化 / 翻译”；设置页“硬字幕提取”分组可配置 Paddle-OCR 项目目录；识别语言支持中/英/日文（PP-OCRv6）及韩文（PP-OCRv5，首次按需下载）；批量处理新增“硬字幕提取”任务类型（自动区域检测，标准抽帧，输出视频旁 `.hardsub.srt`）。
+- 抽帧改为后台线程预读 + 有界队列，让 ffmpeg 解码与 OCR 重叠（本地 12 秒 1080p 合成片热跑约 3.15s→2.9s）；实测 CUDA/D3D11 硬解因下载回 CPU 更慢（0.40–0.63s vs 软件 0.30s）未采用；双 OCR 桥接进程并发 40 帧 OCR 约 2.68s→1.79s（约 1.5 倍，额外约 1GB 内存/份）保留为后续可选方案，默认仍单进程。

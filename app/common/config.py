@@ -406,6 +406,12 @@ class Config(QConfig):
         "gpu:0",
         OptionsValidator(["gpu:0", "cpu"]),
     )
+    paddleOcrLang = OptionsConfigItem(
+        "Hardsub",
+        "PaddleOcrLang",
+        "ch",
+        OptionsValidator(["ch", "chinese_cht", "en", "japan", "korean"]),
+    )
 
     # ------------------- 更新配置 -------------------
     checkUpdateAtStartUp = ConfigItem(

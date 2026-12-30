@@ -41,7 +41,12 @@ from app.common.config import cfg
 from app.core.bk_asr.asr_data import ASRData, ASRDataSeg
 from app.core.hardsub.config import HardsubConfig, RecognizeMode, mode_interval
 from app.core.hardsub.pipeline import default_bottom_roi
-from app.core.ocr import create_paddle_ocr_engine, paddle_ocr_ready
+from app.core.ocr import (
+    OCR_LANGUAGE_LABELS,
+    OCR_LANGUAGES,
+    create_paddle_ocr_engine,
+    paddle_ocr_ready,
+)
 from app.thread.hardsub_thread import (
     HardsubExtractThread,
     HardsubPrepareThread,
@@ -128,6 +133,8 @@ class _FramePreview(QWidget):
 
 class HardsubInterface(QWidget):
     """本地硬字幕提取工作台。"""
+
+    send_to_subtitle = pyqtSignal(str, str)
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent=parent)
@@ -229,6 +236,19 @@ class HardsubInterface(QWidget):
         row.addWidget(self.deviceCombo, 1)
         side.addLayout(row)
 
+        row = QHBoxLayout()
+        row.addWidget(CaptionLabel("识别语言", panel))
+        self.langCombo = ComboBox(panel)
+        for code in OCR_LANGUAGES:
+            self.langCombo.addItem(OCR_LANGUAGE_LABELS.get(code, code))
+        current_lang = str(cfg.paddleOcrLang.value or "ch")
+        self.langCombo.setCurrentIndex(
+            OCR_LANGUAGES.index(current_lang) if current_lang in OCR_LANGUAGES else 0
+        )
+        self.langCombo.currentIndexChanged.connect(self._on_service_changed)
+        row.addWidget(self.langCombo, 1)
+        side.addLayout(row)
+
         side.addWidget(CaptionLabel("字幕区域（原始分辨率像素）", panel))
         roi_grid = QVBoxLayout()
         roi_grid.setSpacing(6)
@@ -279,9 +299,12 @@ class HardsubInterface(QWidget):
         result_head.addWidget(BodyLabel("识别结果（可双击修改文本 / 删除行）", self), 1)
         self.deleteBtn = PushButton(FIF.DELETE, "删除选中行", self)
         self.deleteBtn.clicked.connect(self._delete_selected)
+        self.toSubtitleBtn = PushButton(FIF.EDIT, "送入字幕优化 / 翻译", self)
+        self.toSubtitleBtn.clicked.connect(self._on_send_to_subtitle)
         self.exportBtn = PushButton(FIF.SAVE, "另存 / 导出字幕", self)
         self.exportBtn.clicked.connect(self._on_export)
         result_head.addWidget(self.deleteBtn)
+        result_head.addWidget(self.toSubtitleBtn)
         result_head.addWidget(self.exportBtn)
         root.addLayout(result_head)
 
@@ -304,6 +327,7 @@ class HardsubInterface(QWidget):
         root.addWidget(self.table, 1)
         self.exportBtn.setEnabled(False)
         self.deleteBtn.setEnabled(False)
+        self.toSubtitleBtn.setEnabled(False)
 
     # ------------------------------------------------------------------ 状态
     def _set_roi_controls_enabled(self, enabled: bool) -> None:
@@ -356,22 +380,29 @@ class HardsubInterface(QWidget):
     def _selected_device(self) -> str:
         return "cpu" if self.deviceCombo.currentIndex() == 1 else "gpu:0"
 
+    def _selected_lang(self) -> str:
+        index = max(0, min(self.langCombo.currentIndex(), len(OCR_LANGUAGES) - 1))
+        return OCR_LANGUAGES[index]
+
     def _update_service_label(self) -> None:
         from app.common.local_paths import resolve_paddle_ocr_home
 
         cfg_dir = str(cfg.paddleOcrDir.value or "").strip()
         home = resolve_paddle_ocr_home(cfg_dir or None)
         problem = paddle_ocr_ready(cfg_dir or None)
+        lang_label = OCR_LANGUAGE_LABELS.get(self._selected_lang(), self._selected_lang())
         if problem:
             self.serviceLabel.setText(f"OCR 服务：{home}（不可用）")
             self.serviceLabel.setToolTip(problem)
         else:
-            self.serviceLabel.setText(f"OCR 服务：{home}")
+            self.serviceLabel.setText(f"OCR 服务：{home} · {lang_label}")
+            self.serviceLabel.setToolTip("")
 
     def _on_service_changed(self, _index: int) -> None:
         self._close_engine()
         try:
             cfg.set(cfg.paddleOcrDevice, self._selected_device())
+            cfg.set(cfg.paddleOcrLang, self._selected_lang())
         except Exception:
             pass
         self._update_service_label()
@@ -380,14 +411,15 @@ class HardsubInterface(QWidget):
     def _ensure_engine(self):
         cfg_dir = str(cfg.paddleOcrDir.value or "").strip() or None
         device = self._selected_device()
-        key = (cfg_dir, device)
+        lang = self._selected_lang()
+        key = (cfg_dir, device, lang)
         if self._engine is not None and self._engine_key == key:
             return self._engine
         self._close_engine()
         problem = paddle_ocr_ready(cfg_dir)
         if problem:
             raise RuntimeError(problem)
-        self._engine = create_paddle_ocr_engine(home=cfg_dir, device=device)
+        self._engine = create_paddle_ocr_engine(home=cfg_dir, device=device, lang=lang)
         self._engine_key = key
         return self._engine
 
@@ -406,8 +438,10 @@ class HardsubInterface(QWidget):
         self.pickBtn.setEnabled(not busy)
         self.modeCombo.setEnabled(not busy)
         self.deviceCombo.setEnabled(not busy)
+        self.langCombo.setEnabled(not busy)
         self.startBtn.setEnabled(not busy and bool(self._video_path))
         self.cancelBtn.setEnabled(busy and self._extract_thread is not None)
+        self.toSubtitleBtn.setEnabled(not busy and self.table.rowCount() > 0)
         for spin in self.roi_spins:
             spin.setEnabled(not busy and bool(self._video_path))
         self.autoRegionBtn.setEnabled(not busy and bool(self._video_path))
@@ -439,6 +473,7 @@ class HardsubInterface(QWidget):
         self.table.setRowCount(0)
         self.exportBtn.setEnabled(False)
         self.deleteBtn.setEnabled(False)
+        self.toSubtitleBtn.setEnabled(False)
         self._width = self._height = 0
         self._duration = 0.0
         self._roi_manual = False
@@ -553,6 +588,7 @@ class HardsubInterface(QWidget):
         self.table.setRowCount(0)
         self.exportBtn.setEnabled(False)
         self.deleteBtn.setEnabled(False)
+        self.toSubtitleBtn.setEnabled(False)
         self.progressBar.setValue(0)
         self.statusLabel.setText(
             f"正在提取硬字幕（{mode.value}，{config.sample_interval:.2f}s/帧）..."
@@ -661,6 +697,7 @@ class HardsubInterface(QWidget):
         if count > 0:
             self.exportBtn.setEnabled(True)
             self.deleteBtn.setEnabled(True)
+            self.toSubtitleBtn.setEnabled(True)
             self.progressBar.setValue(100)
             saved = self._auto_save_default(show_info=True)
             if saved:
@@ -675,6 +712,7 @@ class HardsubInterface(QWidget):
         else:
             self.exportBtn.setEnabled(False)
             self.deleteBtn.setEnabled(False)
+            self.toSubtitleBtn.setEnabled(False)
             self.statusLabel.setText("未识别到字幕，请检查字幕区域或尝试“精确”模式")
 
     def _on_extract_error(self, message: str) -> None:
@@ -683,6 +721,7 @@ class HardsubInterface(QWidget):
         if self.table.rowCount() > 0:
             self.exportBtn.setEnabled(True)
             self.deleteBtn.setEnabled(True)
+            self.toSubtitleBtn.setEnabled(True)
 
     def _on_extract_finished(self) -> None:
         self._extract_thread = None
@@ -692,6 +731,7 @@ class HardsubInterface(QWidget):
         if self.table.rowCount() > 0:
             self.exportBtn.setEnabled(True)
             self.deleteBtn.setEnabled(True)
+            self.toSubtitleBtn.setEnabled(True)
 
     def _delete_selected(self) -> None:
         rows = sorted({idx.row() for idx in self.table.selectedIndexes()}, reverse=True)
@@ -704,6 +744,7 @@ class HardsubInterface(QWidget):
         has_rows = self.table.rowCount() > 0
         self.exportBtn.setEnabled(has_rows)
         self.deleteBtn.setEnabled(has_rows)
+        self.toSubtitleBtn.setEnabled(has_rows)
         self.progressBar.setValue(100 if has_rows else 0)
         if rows and has_rows:
             self._table_dirty = True
@@ -735,6 +776,25 @@ class HardsubInterface(QWidget):
             return int(round(float(text.strip()) * 1000))
         except ValueError:
             return None
+
+    def _on_send_to_subtitle(self) -> None:
+        if self._busy or not self._video_path:
+            return
+        data = self._collect_data()
+        if not data.has_data():
+            self._show_error("没有可处理的字幕", "请先提取字幕，或修正空文本/时间")
+            return
+        path = self._auto_saved_path
+        if path:
+            self._table_dirty = True
+            self._flush_autosave()
+        else:
+            saved = self._auto_save_default(show_info=False)
+            path = self._auto_saved_path if saved else None
+        if not path or not Path(path).is_file():
+            self._show_error("保存字幕失败", "无法写入字幕文件，请先点击“另存 / 导出字幕”")
+            return
+        self.send_to_subtitle.emit(path, self._video_path)
 
     def _on_export(self) -> None:
         if not self._video_path:
@@ -795,6 +855,12 @@ class HardsubInterface(QWidget):
             if Path(path).suffix.lower() in _VIDEO_EXTS:
                 self._load_video(path)
                 event.acceptProposedAction()
+
+    def showEvent(self, event) -> None:
+        # 设置页修改 Paddle-OCR 目录后，回到本页刷新显示
+        if not self._busy:
+            self._update_service_label()
+        super().showEvent(event)
 
     def hideEvent(self, event) -> None:
         # 切到别的页面时释放 OCR 进程与显存（提取进行中则由线程结束后释放）

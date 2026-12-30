@@ -19,6 +19,7 @@ from qfluentwidgets import (
 from app.common.config import cfg
 from app.components.DonateDialog import DonateDialog
 from app.config import ASSETS_PATH, GITHUB_REPO_URL
+from app.core.task_factory import TaskFactory
 from app.thread.version_checker_thread import VersionChecker
 from app.view.batch_process_interface import BatchProcessInterface
 from app.view.hardsub_interface import HardsubInterface
@@ -56,6 +57,9 @@ class MainWindow(FluentWindow):
 
         # 初始化导航界面
         self.initNavigation()
+        self.hardsubInterface.send_to_subtitle.connect(
+            self.open_hardsub_in_subtitle
+        )
         self.splashScreen.finish()
 
         # 检查系统依赖
@@ -101,6 +105,26 @@ class MainWindow(FluentWindow):
         else:
             self.setWindowTitle(self.tr("卡卡字幕助手 -- VideoCaptioner"))
         self.stackedWidget.setCurrentWidget(interface, popOut=False)
+
+    def open_hardsub_in_subtitle(self, subtitle_path: str, video_path: str):
+        """把硬字幕提取结果送入“字幕优化与翻译”页面。"""
+        try:
+            task = TaskFactory.create_subtitle_task(
+                file_path=subtitle_path, video_path=video_path
+            )
+            subtitle_interface = self.homeInterface.subtitle_optimization_interface
+            subtitle_interface.set_task(task)
+            self.homeInterface.stackedWidget.setCurrentWidget(subtitle_interface)
+            self.homeInterface.pivot.setCurrentItem("SubtitleInterface")
+            self.switchTo(self.homeInterface)
+        except Exception as exc:  # noqa: BLE001
+            InfoBar.error(
+                title="打开字幕优化失败",
+                content=str(exc),
+                position=InfoBarPosition.TOP,
+                duration=6000,
+                parent=self,
+            )
 
     def initWindow(self):
         """初始化窗口"""

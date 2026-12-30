@@ -864,6 +864,7 @@ class BatchTaskType(Enum):
     SUBTITLE = "批量字幕"
     TRANS_SUB = "转录+字幕"
     FULL_PROCESS = "全流程处理"
+    HARD_SUB = "硬字幕提取"
 
     def __str__(self):
         return self.value

@@ -1,12 +1,13 @@
 from re import S
 from typing import List, Dict, Optional
-from PyQt5.QtCore import QThread, pyqtSignal, Qt
 from pathlib import Path
+from PyQt5.QtCore import QThread, pyqtSignal, Qt
 import queue
 import time
 from functools import partial
 
 
+from app.common.config import cfg
 from app.core.task_factory import TaskFactory
 from app.core.entities import (
     TranscribeTask,
@@ -49,6 +50,7 @@ class BatchProcessThread(QThread):
         self.is_running = False
         self.factory = TaskFactory()
         self.threads = []  # 保存所有创建的线程
+        self._hardsub_engine = None
 
     def _snapshot_transcribe_task(self, task: BatchTask) -> None:
         if task.transcribe_task is not None:
@@ -108,6 +110,8 @@ class BatchProcessThread(QThread):
                 self._handle_trans_sub_task(batch_task)
             elif batch_task.task_type == BatchTaskType.FULL_PROCESS:
                 self._handle_full_process_task(batch_task)
+            elif batch_task.task_type == BatchTaskType.HARD_SUB:
+                self._handle_hardsub_task(batch_task)
 
         except Exception as e:
             logger.exception(f"处理任务失败: {str(e)}")
@@ -368,6 +372,98 @@ class BatchProcessThread(QThread):
             # 从队列中移除任务
             with self.task_queue.mutex:
                 self.task_queue.queue.clear()
+
+    def _close_hardsub_engine(self) -> None:
+        engine = self._hardsub_engine
+        self._hardsub_engine = None
+        if engine is not None:
+            try:
+                engine.close()
+            except Exception:
+                pass
+
+    def _handle_hardsub_task(self, batch_task: BatchTask):
+        """批量硬字幕提取：自动检测字幕区，按标准抽帧密度输出 .hardsub.srt。"""
+        from app.core.hardsub.config import HardsubConfig, RecognizeMode
+        from app.core.hardsub.frames import probe_dimensions
+        from app.core.hardsub.pipeline import default_bottom_roi, extract_hardsub
+        from app.core.hardsub.region import detect_subtitle_region
+        from app.core.ocr import create_paddle_ocr_engine
+
+        file_path = batch_task.file_path
+        if self._hardsub_engine is None:
+            cfg_dir = str(cfg.paddleOcrDir.value or "").strip() or None
+            device = str(cfg.paddleOcrDevice.value or "gpu:0")
+            lang = str(getattr(cfg, "paddleOcrLang", None).value or "ch")
+            self._hardsub_engine = create_paddle_ocr_engine(
+                home=cfg_dir, device=device, lang=lang
+            )
+        engine = self._hardsub_engine
+        try:
+            dims = probe_dimensions(file_path)
+            if dims is None:
+                raise ValueError("无法读取视频信息")
+            width, height, _, _ = dims
+            roi = default_bottom_roi(width, height)
+            font_height = None
+            found_region = False
+            self.task_progress.emit(file_path, 0, "检测字幕区域")
+            try:
+                detected = detect_subtitle_region(
+                    file_path,
+                    engine,
+                    sample_count=12,
+                    on_progress=lambda pct: self.task_progress.emit(
+                        file_path, max(1, min(14, int(pct * 0.14))), "检测字幕区域"
+                    ),
+                )
+            except Exception:
+                detected = None
+            if detected is not None:
+                roi = tuple(detected.roi)
+                font_height = float(detected.font_height)
+                found_region = True
+
+            def _extract(roi_value, manual: bool, fh, progress_offset: int):
+                hardsub_cfg = HardsubConfig.from_mode(
+                    file_path,
+                    mode=RecognizeMode.STANDARD,
+                    roi=tuple(roi_value),
+                    roi_is_manual=manual,
+                    font_height=fh if not manual else None,
+                )
+                self.task_progress.emit(file_path, progress_offset, "识别硬字幕")
+                return extract_hardsub(
+                    hardsub_cfg,
+                    engine,
+                    on_progress=lambda p: self.task_progress.emit(
+                        file_path,
+                        progress_offset + int(p.percent * (100 - progress_offset) / 100),
+                        f"已识别 {p.cue_count} 条",
+                    ),
+                    should_cancel=lambda: not self.is_running,
+                )
+
+            data = _extract(roi, not found_region, font_height, 15)
+            if not data.has_data() and found_region and self.is_running:
+                # 自动区域在动态背景上可能偏掉，兜底用底部默认带做一次无过滤识别
+                self.task_progress.emit(file_path, 15, "自动区域未识别到字幕，改用底部默认区域")
+                data = _extract(
+                    default_bottom_roi(width, height), True, None, 15
+                )
+            if not data.has_data():
+                raise RuntimeError(
+                    "未识别到字幕；请检查视频是否有硬字幕，或改用单文件页面手动指定区域"
+                )
+            output_path = Path(file_path).with_name(
+                f"{Path(file_path).stem}.hardsub.srt"
+            )
+            data.save(str(output_path))
+            self._on_finished_wrapper(batch_task)
+        finally:
+            # 队列空闲或已停止时释放 OCR 进程，避免长期占用显存与内存
+            if not self.is_running or self.task_queue.empty():
+                self._close_hardsub_engine()
 
     def stop_all(self):
         self.is_running = False

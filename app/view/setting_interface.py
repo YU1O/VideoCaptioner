@@ -1,4 +1,6 @@
+import os
 import webbrowser
+from pathlib import Path
 
 from PyQt5.QtCore import Qt, QThread, QUrl, pyqtSignal
 from PyQt5.QtGui import QDesktopServices
@@ -21,6 +23,7 @@ from qfluentwidgets import (
 )
 
 from app.common.config import cfg
+from app.common.local_paths import resolve_paddle_ocr_home
 from app.common.signal_bus import signalBus
 from app.components.EditComboBoxSettingCard import EditComboBoxSettingCard
 from app.components.LineEditSettingCard import LineEditSettingCard
@@ -67,6 +70,10 @@ class SettingInterface(ScrollArea):
         # 字幕合成配置组
         self.subtitleGroup = SettingCardGroup(
             self.tr("字幕合成配置"), self.scrollWidget
+        )
+        # 硬字幕提取配置组
+        self.hardsubGroup = SettingCardGroup(
+            self.tr("硬字幕提取"), self.scrollWidget
         )
         # 保存配置组
         self.saveGroup = SettingCardGroup(self.tr("保存配置"), self.scrollWidget)
@@ -157,6 +164,15 @@ class SettingInterface(ScrollArea):
             parent=self.subtitleGroup,
         )
 
+        # 硬字幕提取配置卡片
+        self.paddleOcrDirCard = PushSettingCard(
+            self.tr("选择目录"),
+            FIF.FOLDER,
+            self.tr("Paddle-OCR 项目目录"),
+            self._paddle_ocr_dir_display(),
+            self.hardsubGroup,
+        )
+
         # 保存配置卡片
         self.savePathCard = PushSettingCard(
             self.tr("工作文件夹"),
@@ -245,6 +261,8 @@ class SettingInterface(ScrollArea):
         self.subtitleGroup.addSettingCard(self.needVideoCard)
         self.subtitleGroup.addSettingCard(self.softSubtitleCard)
         self.subtitleGroup.addSettingCard(self.videoQualityCard)
+
+        self.hardsubGroup.addSettingCard(self.paddleOcrDirCard)
 
         self.saveGroup.addSettingCard(self.savePathCard)
         self.saveGroup.addSettingCard(self.cacheEnabledCard)
@@ -549,6 +567,7 @@ class SettingInterface(ScrollArea):
         self.expandLayout.addWidget(self.translate_serviceGroup)
         self.expandLayout.addWidget(self.translateGroup)
         self.expandLayout.addWidget(self.subtitleGroup)
+        self.expandLayout.addWidget(self.hardsubGroup)
         self.expandLayout.addWidget(self.saveGroup)
         self.expandLayout.addWidget(self.personalGroup)
         self.expandLayout.addWidget(self.aboutGroup)
@@ -572,6 +591,9 @@ class SettingInterface(ScrollArea):
 
         # 保存路径
         self.savePathCard.clicked.connect(self.__onsavePathCardClicked)
+
+        # Paddle-OCR 项目目录
+        self.paddleOcrDirCard.clicked.connect(self.__onPaddleOcrDirCardClicked)
 
         # 缓存开关
         self.cacheEnabledCard.checkedChanged.connect(self.__onCacheEnabledChanged)
@@ -649,6 +671,49 @@ class SettingInterface(ScrollArea):
             return
         cfg.set(cfg.work_dir, folder)
         self.savePathCard.setContent(folder)
+
+    def _paddle_ocr_dir_display(self) -> str:
+        configured = str(cfg.paddleOcrDir.value or "").strip()
+        if configured:
+            return configured
+        return f"{resolve_paddle_ocr_home()}（默认）"
+
+    def __onPaddleOcrDirCardClicked(self):
+        """选择 Paddle-OCR 项目目录（含 bridge.py 与 .venv）。"""
+        configured = str(cfg.paddleOcrDir.value or "").strip()
+        start_dir = configured or str(resolve_paddle_ocr_home())
+        folder = QFileDialog.getExistingDirectory(
+            self, self.tr("选择 Paddle-OCR 项目目录"), start_dir
+        )
+        if not folder:
+            return
+        root = Path(folder)
+        python_rel = (
+            Path(".venv/Scripts/python.exe")
+            if os.name == "nt"
+            else Path(".venv/bin/python")
+        )
+        if not (root / "bridge.py").is_file() or not (root / python_rel).is_file():
+            InfoBar.warning(
+                title=self.tr("目录不可用"),
+                content=self.tr(
+                    "请选择包含 bridge.py 和 .venv 虚拟环境的 Paddle-OCR 项目目录"
+                ),
+                duration=4000,
+                parent=self,
+            )
+            return
+        folder = str(root.resolve())
+        if cfg.get(cfg.paddleOcrDir) == folder:
+            return
+        cfg.set(cfg.paddleOcrDir, folder)
+        self.paddleOcrDirCard.setContent(folder)
+        InfoBar.success(
+            title=self.tr("已更新"),
+            content=self.tr("Paddle-OCR 项目目录已更新，硬字幕提取页会自动使用新目录"),
+            duration=2500,
+            parent=self,
+        )
 
     def checkLLMConnection(self):
         """检查 LLM 连接"""

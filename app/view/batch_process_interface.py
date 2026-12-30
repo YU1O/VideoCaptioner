@@ -141,6 +141,9 @@ class BatchProcessInterface(QWidget):
             video_formats = [f"*.{fmt.value}" for fmt in SupportedVideoFormats]
             formats = audio_formats + video_formats
             file_filter = f"音视频文件 ({' '.join(formats)})"
+        elif task_type == BatchTaskType.HARD_SUB:
+            video_formats = [f"*.{fmt.value}" for fmt in SupportedVideoFormats]
+            file_filter = f"视频文件 ({' '.join(video_formats)})"
         elif task_type == BatchTaskType.SUBTITLE:
             # 获取所有支持的字幕格式
             subtitle_formats = [f"*.{fmt.value}" for fmt in SupportedSubtitleFormats]
@@ -264,6 +267,10 @@ class BatchProcessInterface(QWidget):
             BatchTaskType.FULL_PROCESS,
         ]:
             valid_extensions = {f".{fmt.value}" for fmt in SupportedAudioFormats} | {
+                f".{fmt.value}" for fmt in SupportedVideoFormats
+            }
+        elif task_type == BatchTaskType.HARD_SUB:
+            valid_extensions = {
                 f".{fmt.value}" for fmt in SupportedVideoFormats
             }
         elif task_type == BatchTaskType.SUBTITLE:

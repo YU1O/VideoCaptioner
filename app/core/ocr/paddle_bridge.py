@@ -28,6 +28,15 @@ from app.core.utils.logger import setup_logger
 logger = setup_logger("ocr_paddle_bridge")
 
 DEFAULT_DEVICE = "gpu:0"
+DEFAULT_LANG = "ch"
+OCR_LANGUAGES = ("ch", "chinese_cht", "en", "japan", "korean")
+OCR_LANGUAGE_LABELS = {
+    "ch": "中文 / 英文 / 日文（默认）",
+    "chinese_cht": "繁体中文",
+    "en": "英文",
+    "japan": "日文",
+    "korean": "韩文（首次需下载模型）",
+}
 _NO_WINDOW_FLAGS = (
     getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 )
@@ -79,6 +88,8 @@ class PaddleOcrBridgeEngine(OcrEngine):
     """JSON-lines 桥接模式的 PP-OCRv6 引擎。
 
     - ``device``：``gpu:0`` 或 ``cpu``（与 Paddle-OCR bridge.py 一致）。
+    - ``lang``：PP-OCR 语言模型代码，默认 ``ch``（中英）；支持
+      ``chinese_cht``、``en``、``japan``、``korean``。
     - 同一实例内串行请求；第一次请求才真正加载模型。
     """
 
@@ -87,9 +98,13 @@ class PaddleOcrBridgeEngine(OcrEngine):
         home: Optional[str | Path] = None,
         device: str = DEFAULT_DEVICE,
         python_exe: Optional[str | Path] = None,
+        lang: str = DEFAULT_LANG,
     ) -> None:
         self._home_arg = str(home) if home else None
         self._device = (device or DEFAULT_DEVICE).strip() or DEFAULT_DEVICE
+        self._lang = (lang or DEFAULT_LANG).strip().lower() or DEFAULT_LANG
+        if self._lang not in OCR_LANGUAGES:
+            raise OcrError(f"不支持的 OCR 语言：{lang}")
         self._python_override = str(python_exe) if python_exe else None
         self._proc: Optional[subprocess.Popen[str]] = None
         self._lock = threading.RLock()
@@ -103,7 +118,7 @@ class PaddleOcrBridgeEngine(OcrEngine):
 
     @property
     def name(self) -> str:
-        return f"PaddleOCR/PP-OCRv6/{self._device}"
+        return f"PaddleOCR/PP-OCRv6/{self._lang}/{self._device}"
 
     def _ensure_process(self) -> None:
         if self._closed:
@@ -237,6 +252,7 @@ class PaddleOcrBridgeEngine(OcrEngine):
                     "input": str(path),
                     "mode": "ppocr",
                     "device": self._device,
+                    "lang": self._lang,
                 }
             )
             pages = resp.get("pages") or []
@@ -326,5 +342,6 @@ class PaddleOcrBridgeEngine(OcrEngine):
 def create_paddle_ocr_engine(
     home: Optional[str | Path] = None,
     device: str = DEFAULT_DEVICE,
+    lang: str = DEFAULT_LANG,
 ) -> PaddleOcrBridgeEngine:
-    return PaddleOcrBridgeEngine(home=home, device=device)
+    return PaddleOcrBridgeEngine(home=home, device=device, lang=lang)

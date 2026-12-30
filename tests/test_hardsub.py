@@ -262,8 +262,8 @@ class PaddleBridgeTests(unittest.TestCase):
                     "ok": True,
                     "pages": [{
                         "blocks": [
-                            {"label": "text", "content": "测试字幕", "score": 0.97,
-                             "bbox": [10, 20, 110, 60]},
+                            {"label": "text", "content": "测试字幕-" + str(req.get("lang", "ch")),
+                             "score": 0.97, "bbox": [10, 20, 110, 60]},
                         ]
                     }],
                 }, ensure_ascii=False), flush=True)
@@ -273,18 +273,20 @@ class PaddleBridgeTests(unittest.TestCase):
             root = Path(tmp)
             (root / "bridge.py").write_text(script, encoding="utf-8")
             engine = PaddleOcrBridgeEngine(
-                home=root, device="cpu", python_exe=sys.executable
+                home=root, device="cpu", python_exe=sys.executable, lang="japan"
             )
             try:
                 engine.warmup()
                 lines = engine.recognize(np.zeros((80, 200, 3), np.uint8))
                 self.assertEqual(len(lines), 1)
-                self.assertEqual(lines[0].text, "测试字幕")
+                self.assertEqual(lines[0].text, "测试字幕-japan")
                 self.assertAlmostEqual(lines[0].score, 0.97)
                 self.assertEqual(lines[0].bbox, (10.0, 20.0, 110.0, 60.0))
                 self.assertEqual(engine.detect(np.zeros((80, 200, 3), np.uint8)), [(10.0, 20.0, 110.0, 60.0)])
             finally:
                 engine.close()
+            with self.assertRaises(Exception):
+                PaddleOcrBridgeEngine(home=root, device="cpu", lang="invalid")
 
 
 class HardsubCliTests(unittest.TestCase):
@@ -300,6 +302,8 @@ class HardsubCliTests(unittest.TestCase):
                 "10,20,300,80",
                 "--ocr-device",
                 "cpu",
+                "--ocr-lang",
+                "korean",
                 "--no-auto-region",
                 "-o",
                 "out.srt",
@@ -307,6 +311,7 @@ class HardsubCliTests(unittest.TestCase):
         )
         self.assertEqual(args.command, "extract-hardsub")
         self.assertEqual(args.mode, "accurate")
+        self.assertEqual(args.ocr_lang, "korean")
         self.assertEqual(cli_main._parse_roi_arg(args.roi), (10, 20, 300, 80))
         self.assertEqual(cli_main._resolve_hardsub_device(args.ocr_device), "cpu")
         with self.assertRaises(cli_main.CliError):

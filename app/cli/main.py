@@ -739,7 +739,16 @@ def _cmd_extract_hardsub(args) -> int:
         or str(getattr(cfg, "paddleOcrDevice", None).value or "gpu:0")
     )
     device = _resolve_hardsub_device(device_value)
-    engine = create_paddle_ocr_engine(home=explicit_dir, device=device)
+    from app.core.ocr.paddle_bridge import OCR_LANGUAGES
+
+    lang = str(
+        getattr(args, "ocr_lang", None)
+        or getattr(cfg, "paddleOcrLang", None).value
+        or "ch"
+    ).strip()
+    if lang not in OCR_LANGUAGES:
+        raise CliError(f"OCR 语言仅支持：{', '.join(OCR_LANGUAGES)}")
+    engine = create_paddle_ocr_engine(home=explicit_dir, device=device, lang=lang)
     try:
         if not getattr(args, "quiet", False):
             engine.warmup()
@@ -1015,6 +1024,11 @@ def build_parser():
         dest="ocr_device",
         choices=["gpu:0", "cpu", "cuda", "auto"],
         help="Paddle-OCR 设备（默认沿用应用设置，一般为 gpu:0）",
+    )
+    p.add_argument(
+        "--ocr-lang",
+        choices=["ch", "chinese_cht", "en", "japan", "korean"],
+        help="OCR 语言模型（默认沿用应用设置，ch=中英）",
     )
     p.add_argument(
         "--paddle-ocr-dir",
