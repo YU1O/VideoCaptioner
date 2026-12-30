@@ -12,6 +12,9 @@ from app.core.tts import (
     GEMINI_DEFAULT_VOICE,
     GEMINI_MODEL,
     GEMINI_VOICE_NAMES,
+    OPENAI_TTS_DEFAULT_BASE,
+    OPENAI_TTS_DEFAULT_MODEL,
+    OPENAI_TTS_DEFAULT_VOICE,
     SILICONFLOW_DEFAULT_BASE,
     SILICONFLOW_DEFAULT_VOICE,
     SILICONFLOW_MODEL,
@@ -21,7 +24,7 @@ from app.core.tts import (
 
 from .models import DubbingConfig, SpeakerProfile
 
-_PROVIDERS = ("edge", "index_tts", "siliconflow", "gemini")
+_PROVIDERS = ("edge", "index_tts", "siliconflow", "gemini", "openai")
 
 
 def _value(cfg, name: str, default=None):
@@ -41,6 +44,15 @@ def normalize_dubbing_provider(value: str) -> str:
         return "siliconflow"
     if text in ("gemini", "google", "google-gemini", "geminitts"):
         return "gemini"
+    if text in (
+        "openai",
+        "openai-tts",
+        "openai_tts",
+        "openai-compatible",
+        "openai_compatible",
+        "compatible",
+    ):
+        return "openai"
     raise ValueError(f"不支持的配音提供商：{value}")
 
 
@@ -276,7 +288,7 @@ def build_dubbing_config(
             if ref_explicit or not default_profile.clone_audio_path:
                 default_profile.clone_audio_path = ref_value
                 default_profile.clone_audio_text = clone_text_value or None
-    else:  # gemini
+    elif provider_name == "gemini":
         chosen_model = str(
             model
             if model is not None
@@ -308,6 +320,38 @@ def build_dubbing_config(
                 else _value(cfg, "dubbing_gemini_api_base", "")
             )
             or GEMINI_DEFAULT_BASE
+        ).strip()
+    else:  # openai compatible
+        chosen_model = str(
+            model
+            if model is not None
+            else _value(cfg, "dubbing_openai_model", OPENAI_TTS_DEFAULT_MODEL)
+            or OPENAI_TTS_DEFAULT_MODEL
+        ).strip() or OPENAI_TTS_DEFAULT_MODEL
+        raw_voice = (
+            voice
+            if voice is not None
+            else _value(cfg, "dubbing_openai_voice", OPENAI_TTS_DEFAULT_VOICE)
+            or OPENAI_TTS_DEFAULT_VOICE
+        )
+        chosen_voice = str(raw_voice or OPENAI_TTS_DEFAULT_VOICE).strip()
+        chosen_api_key = str(
+            (
+                api_key
+                if api_key is not None
+                else _value(cfg, "dubbing_openai_api_key", "")
+            )
+            or os.environ.get("OPENAI_API_KEY")
+            or os.environ.get("OPENAI_TTS_API_KEY")
+            or ""
+        ).strip()
+        chosen_api_base = str(
+            (
+                api_base
+                if api_base is not None
+                else _value(cfg, "dubbing_openai_api_base", "")
+            )
+            or OPENAI_TTS_DEFAULT_BASE
         ).strip()
 
     if provider_name == "siliconflow":
@@ -409,8 +453,12 @@ def _validate_provider_profiles(
 ) -> None:
     for name, profile in profiles.items():
         label = "默认说话人" if name == "default" else f"说话人 {name}"
-        if provider in ("edge", "gemini") and profile.clone_audio_path:
-            engine = "Edge TTS" if provider == "edge" else "Gemini TTS"
+        if provider in ("edge", "gemini", "openai") and profile.clone_audio_path:
+            engine = {
+                "edge": "Edge TTS",
+                "gemini": "Gemini TTS",
+                "openai": "OpenAI 兼容 TTS",
+            }[provider]
             raise ValueError(f"{engine} 不支持声音克隆（{label}）")
         if provider == "siliconflow" and profile.clone_audio_path:
             if not profile.clone_audio_text:

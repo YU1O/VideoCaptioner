@@ -31,7 +31,7 @@ TRANSLATOR_CHOICES = ["llm", "deeplx", "bing", "google"]
 QUALITY_CHOICES = ["ultra", "high", "medium", "low"]
 RENDER_MODE_CHOICES = ["ass", "rounded"]
 FORMAT_CHOICES = ["srt", "ass", "vtt", "txt", "all"]
-DUB_PROVIDER_CHOICES = ["edge", "index-tts", "siliconflow", "gemini"]
+DUB_PROVIDER_CHOICES = ["edge", "index-tts", "siliconflow", "gemini", "openai"]
 DUB_LANG_CHOICES = ["auto", "zh", "en", "ja", "es", "ar"]
 
 _TARGET_LANG_CODES = {
@@ -739,6 +739,13 @@ def _cmd_dub(args) -> int:
         for name, profile in config.speaker_profiles.items():
             if profile.voice and profile.voice not in GEMINI_VOICE_NAMES:
                 raise CliError(f"说话人 {name} 的 Gemini 音色无效: {profile.voice}")
+    elif config.provider == "openai":
+        if not config.base_url.startswith(("http://", "https://")):
+            raise CliError("OpenAI 兼容 TTS 需要有效的 --api-base（需以 http:// 或 https:// 开头）")
+        if not config.model:
+            raise CliError("OpenAI 兼容 TTS 需要 --model 指定模型名")
+        if not config.voice:
+            raise CliError("OpenAI 兼容 TTS 需要 --voice 指定音色")
 
     if video_path:
         video_output = _resolve_output_path(
@@ -1128,11 +1135,11 @@ def _add_dub_options(parser):
     parser.add_argument(
         "--provider",
         choices=DUB_PROVIDER_CHOICES,
-        help="配音提供商：edge / index-tts（本地克隆）/ siliconflow / gemini",
+        help="配音提供商：edge / index-tts（本地克隆）/ siliconflow / gemini / openai（OpenAI 兼容 TTS）",
     )
     parser.add_argument(
         "--voice",
-        help="Edge/Gemini/SiliconFlow 音色；本地 IndexTTS 也可填参考音频路径",
+        help="Edge/Gemini/SiliconFlow/OpenAI 兼容 TTS 音色；本地 IndexTTS 也可填参考音频路径",
     )
     parser.add_argument(
         "--ref-audio",
@@ -1142,9 +1149,12 @@ def _add_dub_options(parser):
         "--clone-text",
         help="SiliconFlow 参考音频对应的原文（使用参考音频克隆时必填）",
     )
-    parser.add_argument("--api-key", help="云端 TTS 的 API Key（SiliconFlow / Gemini）")
-    parser.add_argument("--api-base", help="云端 TTS 的 API 地址")
-    parser.add_argument("--model", help="云端 TTS 的模型名")
+    parser.add_argument(
+        "--api-key",
+        help="云端 TTS 的 API Key（SiliconFlow / Gemini / OpenAI 兼容 TTS，也可用对应环境变量）",
+    )
+    parser.add_argument("--api-base", help="云端 TTS 的 API 地址（OpenAI 兼容接口填到 /v1 或完整 /audio/speech）")
+    parser.add_argument("--model", help="云端 TTS 的模型名（OpenAI 兼容接口默认 tts-1）")
     parser.add_argument("--index-tts-dir", help="Index-TTS 项目目录（默认 C:\\AI\\Index-TTS）")
     parser.add_argument(
         "--index-tts-version",
@@ -1267,6 +1277,7 @@ def build_parser():
             "  cli.py dub sub.srt --provider index-tts --ref-audio voice.wav\n"
             "  cli.py dub sub.srt --provider siliconflow --api-key KEY --ref-audio ref.wav --clone-text 原文\n"
             "  cli.py dub sub.srt --provider gemini --api-key KEY --voice Kore\n"
+            "  cli.py dub sub.srt --provider openai --api-base http://127.0.0.1:8000/v1 --model tts-1 --voice alloy\n"
             "  cli.py download <url> -o downloads\n"
             "  cli.py extract-hardsub video.mp4 -o out.srt\n"
         ),

@@ -401,7 +401,10 @@ class DubbingPipeline:
         if self.config.provider == "edge":
             return "mp3"
         fmt = str(self.config.response_format or "mp3").lower()
-        return fmt if fmt in ("mp3", "opus", "wav", "flac", "aac", "pcm") else "mp3"
+        allowed = ("mp3", "opus", "wav", "flac", "aac")
+        if self.config.provider == "openai":
+            return fmt if fmt in allowed else "mp3"
+        return fmt if fmt in allowed + ("pcm",) else "mp3"
 
     @staticmethod
     def _provider_response_format(
@@ -412,12 +415,14 @@ class DubbingPipeline:
         if config.provider == "edge":
             return "mp3"
         fmt = str(config.response_format or "mp3").lower()
+        if config.provider == "openai" and fmt == "pcm":
+            return "mp3"
         if fmt in ("mp3", "opus", "wav", "pcm"):
             return fmt  # type: ignore[return-value]
         return "mp3"
 
     def _segment_hash(self, segment: DubbingSegment) -> str:
-        cloud = self.config.provider in ("siliconflow", "gemini")
+        cloud = self.config.provider in ("siliconflow", "gemini", "openai")
         raw = "|".join(
             [
                 segment.text_for_tts,

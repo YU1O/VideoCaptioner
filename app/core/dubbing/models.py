@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Optional
 
-DubbingProvider = Literal["edge", "index_tts", "siliconflow", "gemini"]
+DubbingProvider = Literal["edge", "index_tts", "siliconflow", "gemini", "openai"]
 FitMode = Literal["none", "tempo"]
 
 
@@ -74,7 +74,7 @@ class DubbingConfig:
 
     provider: DubbingProvider = "edge"
     voice: str = ""
-    # 云端提供商（SiliconFlow / Gemini）
+    # 云端提供商（SiliconFlow / Gemini / OpenAI 兼容接口）
     api_key: str = ""
     base_url: str = ""
     model: str = ""

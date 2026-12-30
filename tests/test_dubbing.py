@@ -848,6 +848,177 @@ class GeminiSynthesizerTests(unittest.TestCase):
             )
 
 
+class OpenAITTSCompatibleTests(unittest.TestCase):
+    def test_openai_synthesizer_posts_speech_payload_and_writes_audio(self):
+        import requests
+        from app.core.tts import OpenAITTSSynthesizer
+
+        class FakeResponse:
+            status_code = 200
+            headers = {"Content-Type": "audio/mpeg"}
+            content = b"ID3fake-mp3-audio"
+
+        captured = {}
+
+        def fake_post(url, headers=None, json=None, timeout=None, **kwargs):
+            captured.update(url=url, headers=headers, payload=json, timeout=timeout)
+            return FakeResponse()
+
+        config = SpeechProviderConfig(
+            provider="openai",
+            voice="nova",
+            api_key="sk-test",
+            base_url="http://localhost:8000/v1/",
+            model="tts-1",
+            response_format="mp3",
+            speed=1.2,
+            timeout=30,
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "speech.wav"
+            with patch.object(requests, "post", side_effect=fake_post):
+                result = OpenAITTSSynthesizer(config).synthesize(
+                    SynthesisRequest(text="你好，兼容接口", output_path=str(out))
+                )
+            self.assertEqual(result.output_path, str(Path(tmp) / "speech.mp3"))
+            self.assertEqual(result.voice, "nova")
+            self.assertEqual(result.format, "mp3")
+            self.assertEqual(Path(result.output_path).read_bytes(), b"ID3fake-mp3-audio")
+
+        self.assertEqual(captured["url"], "http://localhost:8000/v1/audio/speech")
+        self.assertEqual(captured["headers"]["Authorization"], "Bearer sk-test")
+        self.assertEqual(captured["payload"]["model"], "tts-1")
+        self.assertEqual(captured["payload"]["input"], "你好，兼容接口")
+        self.assertEqual(captured["payload"]["voice"], "nova")
+        self.assertEqual(captured["payload"]["response_format"], "mp3")
+        self.assertAlmostEqual(captured["payload"]["speed"], 1.2)
+        self.assertEqual(captured["timeout"], 30)
+
+    def test_openai_full_endpoint_custom_voice_and_optional_key(self):
+        import requests
+        from app.core.tts import OpenAITTSSynthesizer
+
+        class FakeResponse:
+            status_code = 200
+            headers = {"Content-Type": "audio/mpeg"}
+            content = b"ID3audio"
+
+        captured = {}
+
+        def fake_post(url, headers=None, json=None, timeout=None, **kwargs):
+            captured.update(url=url, headers=headers, payload=json)
+            return FakeResponse()
+
+        config = SpeechProviderConfig(
+            provider="openai",
+            voice="alloy",
+            api_key="",
+            base_url="http://127.0.0.1:9000/custom/audio/speech",
+            model="",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "speech.mp3"
+            with patch.object(requests, "post", side_effect=fake_post):
+                result = OpenAITTSSynthesizer(config).synthesize(
+                    SynthesisRequest(
+                        text="Hello", output_path=str(out), voice="my-custom-voice"
+                    )
+                )
+        self.assertEqual(captured["url"], "http://127.0.0.1:9000/custom/audio/speech")
+        self.assertNotIn("Authorization", captured["headers"])
+        self.assertEqual(captured["payload"]["model"], "tts-1")
+        self.assertEqual(captured["payload"]["voice"], "my-custom-voice")
+        self.assertEqual(result.voice, "my-custom-voice")
+
+    def test_openai_rejects_clone_and_reports_api_errors(self):
+        import requests
+        from app.core.tts import OpenAITTSSynthesizer
+
+        class ErrorResponse:
+            status_code = 401
+            headers = {"Content-Type": "application/json"}
+            content = b'{"error":{"message":"bad key"}}'
+            text = content.decode("utf-8")
+
+        synth = OpenAITTSSynthesizer(
+            SpeechProviderConfig(provider="openai", api_key="bad")
+        )
+        with self.assertRaises(ValueError):
+            synth.synthesize(
+                SynthesisRequest(
+                    text="Hello",
+                    output_path="x.mp3",
+                    clone_audio_path="ref.wav",
+                )
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "x.mp3"
+            with patch.object(requests, "post", return_value=ErrorResponse()):
+                with self.assertRaises(ValueError) as ctx:
+                    synth.synthesize(SynthesisRequest(text="Hello", output_path=str(out)))
+            self.assertIn("API Key", str(ctx.exception))
+            self.assertIn("bad key", str(ctx.exception))
+
+    def test_openai_config_defaults_env_and_aliases(self):
+        from app.core.dubbing.settings import (
+            build_dubbing_config,
+            normalize_dubbing_provider,
+        )
+
+        def item(value):
+            return SimpleNamespace(value=value)
+
+        cfg = SimpleNamespace(
+            dubbing_provider=item("openai"),
+            dubbing_openai_api_key=item(""),
+            dubbing_openai_api_base=item(""),
+            dubbing_openai_model=item(""),
+            dubbing_openai_voice=item(""),
+        )
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "sk-env"}, clear=False):
+            config = build_dubbing_config(cfg)
+        self.assertEqual(config.provider, "openai")
+        self.assertEqual(config.api_key, "sk-env")
+        self.assertEqual(config.base_url, "https://api.openai.com/v1")
+        self.assertEqual(config.model, "tts-1")
+        self.assertEqual(config.voice, "alloy")
+
+        override = build_dubbing_config(
+            cfg,
+            provider="openai-compatible",
+            api_key="sk-explicit",
+            api_base="http://localhost:9000/v1",
+            model="custom-model",
+            voice="custom-voice",
+        )
+        self.assertEqual(override.provider, "openai")
+        self.assertEqual(override.api_key, "sk-explicit")
+        self.assertEqual(override.base_url, "http://localhost:9000/v1")
+        self.assertEqual(override.model, "custom-model")
+        self.assertEqual(override.voice, "custom-voice")
+        self.assertEqual(normalize_dubbing_provider("openai_tts"), "openai")
+        self.assertEqual(normalize_dubbing_provider("compatible"), "openai")
+
+    def test_openai_factory_label_and_cli_choice(self):
+        from app.cli.main import build_parser
+        from app.core.tts import (
+            TTS_PROVIDER_LABELS,
+            OpenAITTSSynthesizer,
+            create_speech_synthesizer,
+        )
+
+        self.assertEqual(TTS_PROVIDER_LABELS["openai"], "OpenAI 兼容 TTS")
+        synth = create_speech_synthesizer(
+            SpeechProviderConfig(provider="openai", voice="nova")
+        )
+        self.assertIsInstance(synth, OpenAITTSSynthesizer)
+        args = build_parser().parse_args(
+            ["dub", "sub.srt", "--provider", "openai", "--api-base", "http://localhost:9000/v1"]
+        )
+        self.assertEqual(args.provider, "openai")
+        self.assertEqual(args.api_base, "http://localhost:9000/v1")
+
+
 class CliDubbingOptionsTests(unittest.TestCase):
     def test_dub_parser_accepts_cloud_and_speaker_options(self):
         from app.cli.main import _build_speaker_profiles, build_parser

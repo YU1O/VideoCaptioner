@@ -29,6 +29,7 @@ from qfluentwidgets import (
     CardWidget,
     CheckBox,
     ComboBox,
+    EditableComboBox,
     FluentIcon as FIF,
     InfoBar,
     InfoBarPosition,
@@ -64,6 +65,10 @@ from app.core.tts import (
     GEMINI_DEFAULT_VOICE,
     GEMINI_MODEL,
     GEMINI_VOICES,
+    OPENAI_TTS_DEFAULT_BASE,
+    OPENAI_TTS_DEFAULT_MODEL,
+    OPENAI_TTS_DEFAULT_VOICE,
+    OPENAI_TTS_VOICES,
     SILICONFLOW_DEFAULT_BASE,
     SILICONFLOW_DEFAULT_VOICE,
     SILICONFLOW_MODEL,
@@ -84,18 +89,20 @@ _LANG_VALUES = ["auto", "ZH", "EN", "JA", "ES", "AR"]
 _LANG_LABELS = ["自动判断", "中文", "English", "日本語", "西班牙语", "阿拉伯语"]
 _MODEL_VALUES = ["2.5", "2"]
 _MODEL_LABELS = ["IndexTTS 2.5", "IndexTTS 2.0"]
-_PROVIDER_VALUES = ["edge", "index_tts", "siliconflow", "gemini"]
+_PROVIDER_VALUES = ["edge", "index_tts", "siliconflow", "gemini", "openai"]
 _PROVIDER_LABELS = [
     "Edge 免费配音",
     "IndexTTS",
     "SiliconFlow CosyVoice",
     "Google Gemini TTS",
+    "OpenAI 兼容 TTS",
 ]
 _PROVIDER_HINTS = {
     "edge": "免 API Key，适合快速生成中文或英文配音",
     "index_tts": "使用参考音频克隆音色，无需联网付费",
     "siliconflow": "云端 CosyVoice2，支持预设音色与参考音频克隆，需要 API Key",
     "gemini": "Google Gemini TTS，支持预置音色与风格提示，不支持克隆",
+    "openai": "使用自定义接口地址和 API Key，支持 OpenAI 及兼容 /audio/speech 的服务",
 }
 
 
@@ -375,6 +382,7 @@ class DubbingInterface(QWidget):
         layout.addWidget(self._build_index_panel(card))
         layout.addWidget(self._build_siliconflow_panel(card))
         layout.addWidget(self._build_gemini_panel(card))
+        layout.addWidget(self._build_openai_panel(card))
 
         # 通用音色工具：设计新音色、管理预设目录
         tools_row = QHBoxLayout()
@@ -580,6 +588,48 @@ class DubbingInterface(QWidget):
         grid.addWidget(hint, 3, 0, 1, 4)
         return self.geminiPanel
 
+    def _build_openai_panel(self, card: CardWidget) -> QWidget:
+        self.openaiPanel = QWidget(card)
+        grid = self._panel_grid(self.openaiPanel)
+
+        grid.addWidget(BodyLabel("API Key", self.openaiPanel), 0, 0)
+        self.openaiApiKeyEdit = LineEdit(self.openaiPanel)
+        self.openaiApiKeyEdit.setEchoMode(QLineEditBase.Password)
+        self.openaiApiKeyEdit.setPlaceholderText(
+            "OpenAI 或兼容服务 API Key（也可用环境变量 OPENAI_API_KEY；自建服务可留空）"
+        )
+        grid.addWidget(self.openaiApiKeyEdit, 0, 1, 1, 3)
+
+        grid.addWidget(BodyLabel("接口地址", self.openaiPanel), 1, 0)
+        self.openaiApiBaseEdit = LineEdit(self.openaiPanel)
+        self.openaiApiBaseEdit.setPlaceholderText(
+            f"{OPENAI_TTS_DEFAULT_BASE}（填到 /v1 即可，也可填完整 /audio/speech 地址）"
+        )
+        grid.addWidget(self.openaiApiBaseEdit, 1, 1)
+        grid.addWidget(BodyLabel("模型", self.openaiPanel), 1, 2)
+        self.openaiModelEdit = LineEdit(self.openaiPanel)
+        self.openaiModelEdit.setPlaceholderText(
+            f"{OPENAI_TTS_DEFAULT_MODEL}（例如 gpt-4o-mini-tts 或兼容服务模型名）"
+        )
+        grid.addWidget(self.openaiModelEdit, 1, 3)
+
+        grid.addWidget(BodyLabel("音色", self.openaiPanel), 2, 0)
+        self.openaiVoiceCombo = EditableComboBox(self.openaiPanel)
+        for label, voice in OPENAI_TTS_VOICES:
+            self.openaiVoiceCombo.addItem(label, userData=voice)
+        self.openaiVoiceCombo.setPlaceholderText(
+            f"{OPENAI_TTS_DEFAULT_VOICE}；可下拉选择或输入兼容服务的自定义音色"
+        )
+        grid.addWidget(self.openaiVoiceCombo, 2, 1, 1, 3)
+
+        hint = CaptionLabel(
+            "兼容 OpenAI /audio/speech 的 TTS 服务；高级设置里的语速会作为 speed 参数传给接口，不支持参考音频克隆。",
+            self.openaiPanel,
+        )
+        hint.setWordWrap(True)
+        grid.addWidget(hint, 3, 0, 1, 4)
+        return self.openaiPanel
+
     def _build_speakers_card(self) -> CollapsibleCard:
         card = CollapsibleCard("多说话人配音", self, expanded=False)
         self.speakersCard = card
@@ -747,6 +797,22 @@ class DubbingInterface(QWidget):
             gemini_index = self.geminiVoiceCombo.count() - 1
         self.geminiVoiceCombo.setCurrentIndex(gemini_index)
 
+        self.openaiApiKeyEdit.setText(str(cfg.dubbing_openai_api_key.value or ""))
+        self.openaiApiBaseEdit.setText(
+            str(cfg.dubbing_openai_api_base.value or OPENAI_TTS_DEFAULT_BASE)
+        )
+        self.openaiModelEdit.setText(
+            str(cfg.dubbing_openai_model.value or OPENAI_TTS_DEFAULT_MODEL)
+        )
+        openai_voice = str(
+            cfg.dubbing_openai_voice.value or OPENAI_TTS_DEFAULT_VOICE
+        ).strip()
+        openai_index = self._find_combo_data(self.openaiVoiceCombo, openai_voice)
+        if openai_index >= 0:
+            self.openaiVoiceCombo.setCurrentIndex(openai_index)
+        else:
+            self.openaiVoiceCombo.setText(openai_voice)
+
         self.fitCheck.setChecked(bool(cfg.dubbing_fit_timing.value))
         self.rewriteCheck.setChecked(bool(cfg.dubbing_rewrite_too_long.value))
         self.mixCheck.setChecked(bool(cfg.dubbing_mix_original.value))
@@ -771,6 +837,19 @@ class DubbingInterface(QWidget):
             if str(combo.itemData(index) or "") == value:
                 return index
         return -1
+
+    @staticmethod
+    def _editable_combo_value(combo) -> str:
+        """可编辑下拉框：选中预设项时取 userData，否则取手输文本。"""
+        text = combo.text().strip()
+        if not text:
+            return ""
+        for index in range(combo.count()):
+            if combo.itemText(index) == text:
+                data = combo.itemData(index)
+                if data:
+                    return str(data).strip()
+        return text
 
     def _bind_signals(self) -> None:
         self.subtitleBtn.clicked.connect(self._choose_subtitle)
@@ -858,6 +937,26 @@ class DubbingInterface(QWidget):
                 self.geminiModelEdit.text().strip() or GEMINI_MODEL,
             )
         )
+        self.openaiApiKeyEdit.editingFinished.connect(
+            lambda: cfg.set(
+                cfg.dubbing_openai_api_key, self.openaiApiKeyEdit.text().strip()
+            )
+        )
+        self.openaiApiBaseEdit.editingFinished.connect(
+            lambda: cfg.set(
+                cfg.dubbing_openai_api_base,
+                self.openaiApiBaseEdit.text().strip() or OPENAI_TTS_DEFAULT_BASE,
+            )
+        )
+        self.openaiModelEdit.editingFinished.connect(
+            lambda: cfg.set(
+                cfg.dubbing_openai_model,
+                self.openaiModelEdit.text().strip() or OPENAI_TTS_DEFAULT_MODEL,
+            )
+        )
+        self.openaiVoiceCombo.currentTextChanged.connect(
+            self._on_openai_voice_changed
+        )
         self.stylePromptEdit.editingFinished.connect(
             lambda: cfg.set(cfg.dubbing_style_prompt, self.stylePromptEdit.text().strip())
         )
@@ -909,12 +1008,19 @@ class DubbingInterface(QWidget):
     def _selected_gemini_voice(self) -> str:
         return str(self.geminiVoiceCombo.currentData() or GEMINI_DEFAULT_VOICE)
 
+    def _selected_openai_voice(self) -> str:
+        return (
+            self._editable_combo_value(self.openaiVoiceCombo)
+            or OPENAI_TTS_DEFAULT_VOICE
+        )
+
     def _apply_provider_visibility(self) -> None:
         provider = self._provider()
         self.edgePanel.setVisible(provider == "edge")
         self.indexPanel.setVisible(provider == "index_tts")
         self.siliconflowPanel.setVisible(provider == "siliconflow")
         self.geminiPanel.setVisible(provider == "gemini")
+        self.openaiPanel.setVisible(provider == "openai")
         self.providerHint.setText(_PROVIDER_HINTS.get(provider, ""))
         self._apply_option_visibility()
         self._refresh_speakers()
@@ -969,6 +1075,9 @@ class DubbingInterface(QWidget):
 
     def _on_gemini_voice_changed(self, _index: int) -> None:
         cfg.set(cfg.dubbing_gemini_voice, self._selected_gemini_voice())
+
+    def _on_openai_voice_changed(self, _text: str = "") -> None:
+        cfg.set(cfg.dubbing_openai_voice, self._selected_openai_voice())
 
     def _on_index_lang_changed(self, index: int) -> None:
         if 0 <= index < len(_LANG_VALUES):
@@ -1264,6 +1373,21 @@ class DubbingInterface(QWidget):
                 )
                 row_layout.addWidget(picker, 1)
                 row["picker"] = picker
+            elif provider == "openai":
+                combo = EditableComboBox(row_widget)
+                combo.setPlaceholderText("沿用默认音色（可输入自定义音色）")
+                for label, voice in OPENAI_TTS_VOICES:
+                    combo.addItem(label, userData=voice)
+                if profile and profile.voice:
+                    index = self._find_combo_data(combo, profile.voice)
+                    if index >= 0:
+                        combo.setCurrentIndex(index)
+                    else:
+                        combo.setText(profile.voice)
+                combo.currentTextChanged.connect(self._save_speaker_profiles)
+                row_layout.addWidget(combo, 1)
+                row["combo"] = combo
+                row["editable"] = True
             else:
                 combo = ComboBox(row_widget)
                 combo.addItem("沿用默认音色", userData="")
@@ -1305,7 +1429,10 @@ class DubbingInterface(QWidget):
                 if path:
                     profiles[name] = SpeakerProfile(name=name, clone_audio_path=path)
             else:
-                voice = str(row["combo"].currentData() or "").strip()
+                if row.get("editable"):
+                    voice = self._editable_combo_value(row["combo"])
+                else:
+                    voice = str(row["combo"].currentData() or "").strip()
                 if voice:
                     profiles[name] = SpeakerProfile(name=name, voice=voice)
         return profiles
@@ -1334,7 +1461,10 @@ class DubbingInterface(QWidget):
                     entry.pop("clone_audio_path", None)
                     entry.pop("clone_audio", None)
             else:
-                voice = str(row["combo"].currentData() or "").strip()
+                if row.get("editable"):
+                    voice = self._editable_combo_value(row["combo"])
+                else:
+                    voice = str(row["combo"].currentData() or "").strip()
                 if voice:
                     entry["voice"] = voice
                 else:
@@ -1571,6 +1701,16 @@ class DubbingInterface(QWidget):
             if not dub_cfg.api_key:
                 self._warn("请填写 Gemini API Key")
                 return False
+        elif provider == "openai":
+            if not str(dub_cfg.base_url or "").startswith(("http://", "https://")):
+                self._warn("请填写有效的接口地址（需以 http:// 或 https:// 开头）")
+                return False
+            if not dub_cfg.voice:
+                self._warn("请选择或填写音色")
+                return False
+            if not dub_cfg.model:
+                self._warn("请填写模型名称")
+                return False
         return True
 
     # -------------------------------------------------------------- build cfg
@@ -1605,6 +1745,15 @@ class DubbingInterface(QWidget):
                 self.geminiApiBaseEdit.text().strip() or GEMINI_DEFAULT_BASE
             )
             kwargs["model"] = self.geminiModelEdit.text().strip() or GEMINI_MODEL
+        elif provider == "openai":
+            kwargs["voice"] = self._selected_openai_voice()
+            kwargs["api_key"] = self.openaiApiKeyEdit.text().strip() or None
+            kwargs["api_base"] = (
+                self.openaiApiBaseEdit.text().strip() or OPENAI_TTS_DEFAULT_BASE
+            )
+            kwargs["model"] = (
+                self.openaiModelEdit.text().strip() or OPENAI_TTS_DEFAULT_MODEL
+            )
         return build_dubbing_config(cfg, **kwargs)
 
     def _make_speech_provider_config(

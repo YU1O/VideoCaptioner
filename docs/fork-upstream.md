@@ -433,3 +433,10 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
 - 文本模式复用现有配音引擎/音色/参考音频/语速/音量设置与试听功能；完成后状态与提示显示“朗读音频已生成”，并支持打开输出目录。
 - 测试与验证：`tests\test_dubbing.py` 新增整段单次调用、空文本拒绝与 WAV 后缀归一 2 项测试，全量 216 项通过；离屏验证模式切换、选项显隐、TXT 读取与任务构造；真实调用本机 IndexTTS 2.5 以多段文本整段合成成功（无拆段，输出约 8.9 秒）。
 
+## 2026-12-31 配音新增 OpenAI 兼容 TTS 接口
+
+- 新增 `app\core\tts\openai_tts.py`（`OpenAITTSSynthesizer`）：POST `{接口地址}/audio/speech`，请求体包含 `model` / `input` / `voice` / `response_format` / `speed`；支持 OpenAI 及第三方兼容服务，接口地址填到 `/v1` 或完整 `/audio/speech` 均可。默认 `https://api.openai.com/v1`、模型 `tts-1`、音色 `alloy`；API Key 可留空（自建兼容服务），也支持环境变量 `OPENAI_API_KEY` / `OPENAI_TTS_API_KEY`。4xx 立即报错，5xx/网络错误重试一次；不支持声音克隆。
+- 配音页引擎下拉新增“OpenAI 兼容 TTS”，面板提供 API Key、接口地址、模型、音色（可编辑下拉，支持预设 `alloy/ash/ballad/coral/echo/fable/nova/onyx/sage/shimmer/verse` 及手输自定义音色）；支持试听、多说话人（每个角色可单独指定音色）、文本朗读与字幕配音，语速作为 `speed` 参数传入接口；风格提示仅对 SiliconFlow / Gemini 生效。
+- 配置新增 `[Dubbing] OpenAiApiKey / OpenAiApiBase / OpenAiModel / OpenAiVoice`；`build_dubbing_config`、`DubbingConfig` 与缓存哈希均纳入 `openai` 提供商；CLI `dub --provider openai` 支持 `--api-base` / `--model` / `--voice` / `--api-key`。
+- 测试与验证：`tests\test_dubbing.py` 新增 5 项（请求体/响应写盘、完整 endpoint/自定义音色/无 Key、克隆拒绝与 401 错误、配置默认值与别名归一、工厂/CLI 选项），全量 221 项通过；离屏验证配音页面板、音色映射、多说话人自定义音色与配置构造；用本机模拟 HTTP 服务跑通 `DubbingPipeline.run_text` 完整链路。
+

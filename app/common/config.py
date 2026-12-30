@@ -424,7 +424,7 @@ class Config(QConfig):
         "Dubbing",
         "Provider",
         "edge",
-        OptionsValidator(["edge", "index_tts", "siliconflow", "gemini"]),
+        OptionsValidator(["edge", "index_tts", "siliconflow", "gemini", "openai"]),
     )
     dubbing_edge_voice = ConfigItem(
         "Dubbing", "EdgeVoice", "zh-CN-XiaoxiaoNeural"
@@ -498,6 +498,13 @@ class Config(QConfig):
         "Dubbing", "GeminiModel", "gemini-3.1-flash-tts-preview"
     )
     dubbing_gemini_voice = ConfigItem("Dubbing", "GeminiVoice", "Kore")
+    # OpenAI 兼容 TTS（/audio/speech）
+    dubbing_openai_api_key = ConfigItem("Dubbing", "OpenAiApiKey", "")
+    dubbing_openai_api_base = ConfigItem(
+        "Dubbing", "OpenAiApiBase", "https://api.openai.com/v1"
+    )
+    dubbing_openai_model = ConfigItem("Dubbing", "OpenAiModel", "tts-1")
+    dubbing_openai_voice = ConfigItem("Dubbing", "OpenAiVoice", "alloy")
 
     # ------------------- 更新配置 -------------------
     checkUpdateAtStartUp = ConfigItem(

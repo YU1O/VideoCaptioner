@@ -25,6 +25,14 @@ from .index_tts import (
     resolve_index_tts_language,
     resolve_index_tts_runtime,
 )
+from .openai_tts import (
+    OPENAI_TTS_DEFAULT_BASE,
+    OPENAI_TTS_DEFAULT_MODEL,
+    OPENAI_TTS_DEFAULT_VOICE,
+    OPENAI_TTS_VOICE_IDS,
+    OPENAI_TTS_VOICES,
+    OpenAITTSSynthesizer,
+)
 from .siliconflow import (
     SILICONFLOW_DEFAULT_BASE,
     SILICONFLOW_DEFAULT_VOICE,
@@ -43,6 +51,7 @@ TTS_PROVIDER_LABELS = {
     "index_tts": "IndexTTS",
     "siliconflow": "SiliconFlow CosyVoice",
     "gemini": "Google Gemini TTS",
+    "openai": "OpenAI 兼容 TTS",
 }
 
 
@@ -55,6 +64,8 @@ def create_speech_synthesizer(config: SpeechProviderConfig) -> SpeechSynthesizer
         return SiliconFlowTTSSynthesizer(config)
     if config.provider == "gemini":
         return GeminiTTSSynthesizer(config)
+    if config.provider == "openai":
+        return OpenAITTSSynthesizer(config)
     raise ValueError(f"不支持的配音提供商：{config.provider}")
 
 
@@ -70,6 +81,12 @@ __all__ = [
     "GeminiTTSSynthesizer",
     "IndexTTSBridge",
     "IndexTTSSynthesizer",
+    "OPENAI_TTS_DEFAULT_BASE",
+    "OPENAI_TTS_DEFAULT_MODEL",
+    "OPENAI_TTS_DEFAULT_VOICE",
+    "OPENAI_TTS_VOICE_IDS",
+    "OPENAI_TTS_VOICES",
+    "OpenAITTSSynthesizer",
     "SILICONFLOW_DEFAULT_BASE",
     "SILICONFLOW_DEFAULT_VOICE",
     "SILICONFLOW_MODEL",
