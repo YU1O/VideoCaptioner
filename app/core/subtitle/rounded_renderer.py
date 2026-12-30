@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import tempfile
+from collections import deque
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable, List, Optional, Tuple
@@ -24,6 +25,9 @@ if TYPE_CHECKING:
 
 logger = setup_logger("subtitle.rounded")
 
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+_TIME_RE = re.compile(r"time=(\d{2}):(\d{2}):(\d{2}\.\d{2})")
+
 
 def _get_video_info(video_path: str) -> Tuple[int, int, float]:
     """获取视频分辨率和时长"""
@@ -33,7 +37,7 @@ def _get_video_info(video_path: str) -> Tuple[int, int, float]:
         text=True,
         encoding="utf-8",
         errors="replace",
-        creationflags=(getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0),
+        creationflags=_NO_WINDOW,
     )
 
     # 解析分辨率
@@ -319,6 +323,101 @@ def render_preview(
     return str(output_path)
 
 
+def _escape_ffconcat_path(path: Path) -> str:
+    """按 FFmpeg concat demuxer 规范转义文件路径（统一正斜杠并转义单引号）。"""
+    return path.as_posix().replace("'", r"'\''")
+
+
+def _build_subtitle_timeline(
+    intervals: list[tuple[float, float, int]],
+    video_duration: float,
+) -> list[tuple[float, float, tuple[int, ...]]]:
+    """将可能存在空档或重叠的字幕区间切片为连续、互不重叠的整段时间轴。
+
+    返回 ``[(start_s, end_s, active_indices), ...]``，覆盖 ``[0, video_duration]``；
+    空档处 ``active_indices == ()``，相邻相同激活集合会自动合并。
+    """
+    duration = max(0.0, float(video_duration))
+    if duration <= 0.0:
+        return []
+
+    clamped: list[tuple[float, float, int]] = []
+    points: set[float] = {0.0, duration}
+    for start_s, end_s, idx in intervals:
+        s = max(0.0, min(duration, float(start_s)))
+        e = max(0.0, min(duration, float(end_s)))
+        if e - s < 1e-4:
+            continue
+        clamped.append((s, e, idx))
+        points.add(s)
+        points.add(e)
+
+    sorted_pts = sorted(points)
+    merged: list[tuple[float, float, tuple[int, ...]]] = []
+    for a, b in zip(sorted_pts, sorted_pts[1:]):
+        if b - a < 1e-4:
+            continue
+        mid = (a + b) * 0.5
+        active = tuple(idx for s, e, idx in clamped if s <= mid <= e)
+        if merged and merged[-1][2] == active:
+            merged[-1] = (merged[-1][0], b, active)
+        else:
+            merged.append((a, b, active))
+    return merged
+
+
+def _run_ffmpeg_overlay(
+    cmd: list[str],
+    video_duration: float,
+    progress_callback: Optional[Callable],
+) -> None:
+    """运行单遍 FFmpeg overlay 合成，从 stderr 实时解析进度（30% → 100%）。"""
+    logger.debug("FFmpeg cmd: %s", subprocess.list2cmdline(cmd))
+    process = subprocess.Popen(
+        cmd,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=_NO_WINDOW,
+    )
+    stderr_tail: deque[str] = deque(maxlen=40)
+    last_pct = 30
+    try:
+        assert process.stderr is not None
+        while True:
+            line = process.stderr.readline()
+            if not line:
+                break
+            stripped = line.strip()
+            if stripped:
+                stderr_tail.append(stripped)
+            if progress_callback and video_duration > 0:
+                match = _TIME_RE.search(line)
+                if match:
+                    h, m, s = map(float, match.groups())
+                    cur_s = h * 3600.0 + m * 60.0 + s
+                    pct = 30 + int(min(1.0, max(0.0, cur_s / video_duration)) * 70)
+                    if pct > last_pct:
+                        last_pct = pct
+                        progress_callback(min(pct, 99), "合成视频")
+
+        return_code = process.wait()
+        if return_code != 0:
+            tail_text = "\n".join(stderr_tail)[-1000:]
+            logger.error("Rounded 单遍合成失败 (code=%d)", return_code)
+            raise RuntimeError(f"字幕合成失败（FFmpeg 退出码 {return_code}）：{tail_text}")
+
+        if progress_callback:
+            progress_callback(100, "合成完成")
+    except BaseException:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        raise
+
+
 def render_rounded_video(
     video_path: str,
     asr_data: "ASRData",
@@ -330,45 +429,27 @@ def render_rounded_video(
     progress_callback: Optional[Callable] = None,
     reference_height: int = 720,
 ) -> None:
-    """
-    渲染圆角背景字幕到视频（分批overlay方案）
+    """把字幕以圆角气泡样式单遍烧录进视频。
 
-    核心流程: 直接分批overlay字幕PNG到原视频
-    每批最多150个字幕，避免FFmpeg文件数量限制，并逐批清理中间文件
-
-    Args:
-        video_path: 输入视频路径
-        asr_data: 字幕数据
-        output_path: 输出视频路径
-        rounded_style: 圆角背景样式配置字典
-        layout: 字幕布局
-        crf: 视频质量参数
-        preset: FFmpeg编码预设
-        progress_callback: 进度回调 (progress: int, message: str)
-        reference_height: 参考高度（固定720P）
+    将全部字幕先渲染为裁剪到字幕垂直带的透明 PNG，再用 FFmpeg ``concat``
+    demuxer 按时间轴串成一路带透明通道的叠层流，通过单个 ``overlay`` 滤镜
+    一次编码完成（无论多少条字幕都仅单遍编码，无多批无损重编码与磁盘膨胀）。
+    progress_callback(percent, message)。
     """
-    # 检查字幕数据
     if not asr_data or not asr_data.segments:
         raise ValueError("Empty subtitle data, cannot render video")
 
-    # 检查布局合理性
-    if layout == SubtitleLayoutEnum.ONLY_TRANSLATE:
-        has_translation = any(
-            seg.translated_text and seg.translated_text.strip() for seg in asr_data.segments
-        )
-        if not has_translation:
-            layout = SubtitleLayoutEnum.ONLY_ORIGINAL
-    elif (
-        layout == SubtitleLayoutEnum.TRANSLATE_ON_TOP
-        or layout == SubtitleLayoutEnum.ORIGINAL_ON_TOP
+    # 无译文时双语/仅译文布局都退回仅原文
+    needs_translation = layout in (
+        SubtitleLayoutEnum.ONLY_TRANSLATE,
+        SubtitleLayoutEnum.TRANSLATE_ON_TOP,
+        SubtitleLayoutEnum.ORIGINAL_ON_TOP,
+    )
+    if needs_translation and not any(
+        seg.translated_text and seg.translated_text.strip() for seg in asr_data.segments
     ):
-        has_translation = any(
-            seg.translated_text and seg.translated_text.strip() for seg in asr_data.segments
-        )
-        if not has_translation:
-            layout = SubtitleLayoutEnum.ONLY_ORIGINAL
+        layout = SubtitleLayoutEnum.ONLY_ORIGINAL
 
-    # 获取视频信息
     width, height, video_duration = _get_video_info(video_path)
 
     # 构建并缩放样式（复制字典，避免把 layout 写回调用方配置）
@@ -381,12 +462,17 @@ def render_rounded_video(
     with tempfile.TemporaryDirectory(prefix="rounded_subtitle_") as temp_dir:
         temp_path = Path(temp_dir)
 
-        # 步骤1: 生成All字幕PNG (0-30%)
-        logger.debug(f"Generating subtitle PNGs图片（共{len(asr_data.segments)}个，布局: {layout.value}）")
-        subtitle_frames = []
+        # 步骤1: 渲染每条字幕并收集紧致字幕垂直带（进度 0-30%）。
+        # 全分辨率帧先以压缩 PNG 落到临时目录，避免长字幕列表把所有 RGBA
+        # 画布同时留在内存里；确定共同垂直带后再裁剪并删除全帧文件。
+        total_segs = len(asr_data.segments)
+        logger.debug("Generating %d subtitle PNGs (layout: %s)", total_segs, layout.value)
+        full_paths: dict[int, Path] = {}
+        raw_intervals: list[tuple[float, float, int]] = []
+        min_top = height
+        max_bot = 0
 
         for i, seg in enumerate(asr_data.segments):
-            # 根据布局确定主副文本
             if layout == SubtitleLayoutEnum.ONLY_ORIGINAL:
                 primary, secondary = seg.text, ""
             elif layout == SubtitleLayoutEnum.ONLY_TRANSLATE:
@@ -396,120 +482,136 @@ def render_rounded_video(
             else:  # TRANSLATE_ON_TOP
                 primary, secondary = seg.translated_text or "", seg.text
 
-            # 渲染字幕图片
             img = render_subtitle_image(primary, secondary, width, height, style)
-            png_path = temp_path / f"subtitle_{i:06d}.png"
-            img.save(png_path, "PNG")
+            bbox = img.getbbox()
+            if bbox:
+                min_top = min(min_top, bbox[1])
+                max_bot = max(max_bot, bbox[3])
+            full_path = temp_path / f"full_{i:06d}.png"
+            img.save(full_path, "PNG", compress_level=1)
+            full_paths[i] = full_path
+            raw_intervals.append((seg.start_time / 1000.0, seg.end_time / 1000.0, i))
 
-            # 记录时间戳
-            start_time = seg.start_time / 1000.0
-            end_time = seg.end_time / 1000.0
-            subtitle_frames.append((start_time, end_time, png_path))
-
-            # 进度回调
             if progress_callback:
-                progress = int((i + 1) / len(asr_data.segments) * 30)
-                progress_callback(progress, f"生成字幕图片 {i + 1}/{len(asr_data.segments)}")
+                progress = int((i + 1) / total_segs * 30)
+                progress_callback(progress, f"生成字幕图片 {i + 1}/{total_segs}")
 
-        if not subtitle_frames:
-            raise ValueError("No valid subtitle images generated")
+        # 对齐到偶数像素，避免 yuv420p 色度抽样在 overlay 边界出现错位
+        if max_bot > min_top:
+            band_top = max(0, (min_top // 2) * 2)
+            band_bot = min(height, ((max_bot + 1) // 2) * 2)
+        else:
+            band_top, band_bot = 0, min(height, 2)
+        if band_bot - band_top < 2 and height >= 2:
+            band_top = max(0, ((height - 2) // 2) * 2)
+            band_bot = min(height, band_top + 2)
+        band_h = band_bot - band_top
 
-        # 步骤2: 分批overlay到视频 (30-100%)
-        # 每批把整段视频重编码一次（链式），批越大重编码遍数越少。中间批用 CRF 0
-        # 无损；每批产出后立即删除上一批中间文件，避免长视频累积中间文件占满磁盘。
-        logger.debug("Overlaying subtitle batches onto video")
-        BATCH_SIZE = 150
-        current_video = video_path
-        total_batches = (len(subtitle_frames) + BATCH_SIZE - 1) // BATCH_SIZE
+        blank_path = temp_path / "blank.png"
+        Image.new("RGBA", (width, band_h), (0, 0, 0, 0)).save(
+            blank_path, "PNG", compress_level=1
+        )
 
-        for batch_idx in range(total_batches):
-            start_idx = batch_idx * BATCH_SIZE
-            end_idx = min((batch_idx + 1) * BATCH_SIZE, len(subtitle_frames))
-            batch_frames = subtitle_frames[start_idx:end_idx]
-
-            # 构建overlay滤镜链
-            input_args = ["-i", current_video]
-            filter_parts = []
-
-            for local_idx, (start, end, png_path) in enumerate(batch_frames):
-                input_args.extend(["-i", str(png_path)])
-                prev = f"[v{local_idx}]" if local_idx > 0 else "[0:v]"
-                curr = f"[{local_idx + 1}:v]"
-                out = f"[v{local_idx + 1}]"
-                filter_parts.append(
-                    f"{prev}{curr}overlay=0:0:enable='between(t,{start},{end})'{out}"
+        cropped_paths: dict[int, Path] = {}
+        for idx, full_path in full_paths.items():
+            png_path = temp_path / f"sub_{idx:06d}.png"
+            with Image.open(full_path) as full:
+                full.crop((0, band_top, width, band_bot)).save(
+                    png_path, "PNG", compress_level=1
                 )
+            full_path.unlink(missing_ok=True)
+            cropped_paths[idx] = png_path
 
-            filter_complex = ";".join(filter_parts)
-            final_output = f"[v{len(batch_frames)}]"
+        has_known_duration = video_duration > 0
+        if has_known_duration:
+            timeline = _build_subtitle_timeline(raw_intervals, video_duration)
+            timeline_end = video_duration
+        else:
+            # 探测不到时长时给时间轴一个覆盖全部字幕的保守上界，
+            # 但不向 FFmpeg 传 -t，让输出自然跟随原视频结束。
+            timeline_end = max((end for _, end, _ in raw_intervals), default=0.0) + 1.0
+            timeline = _build_subtitle_timeline(raw_intervals, timeline_end)
+        if not timeline:
+            timeline = [(0.0, max(timeline_end, 0.1), ())]
 
-            # 判断是否是最后一批
-            is_last_batch = batch_idx == total_batches - 1
-            batch_output = (
-                output_path if is_last_batch else temp_path / f"batch_{batch_idx:03d}.mp4"
-            )
+        composite_cache: dict[tuple[int, ...], Path] = {}
+        manifest_lines = ["ffconcat version 1.0"]
+        last_file = blank_path
+        for start_s, end_s, active in timeline:
+            dur = end_s - start_s
+            if not active:
+                frame_path = blank_path
+            elif len(active) == 1:
+                frame_path = cropped_paths[active[0]]
+            else:
+                frame_path = composite_cache.get(active)  # type: ignore[assignment]
+                if frame_path is None:
+                    comp = Image.new("RGBA", (width, band_h), (0, 0, 0, 0))
+                    for idx in active:
+                        with Image.open(cropped_paths[idx]) as layer:
+                            comp.alpha_composite(layer.convert("RGBA"))
+                    frame_path = temp_path / f"comp_{len(composite_cache):06d}.png"
+                    comp.save(frame_path, "PNG", compress_level=1)
+                    composite_cache[active] = frame_path
+            manifest_lines.append(f"file '{_escape_ffconcat_path(frame_path)}'")
+            manifest_lines.append(f"duration {dur:.6f}")
+            last_file = frame_path
 
-            logger.debug(f"Processing batch {batch_idx + 1}/{total_batches}（{len(batch_frames)}个字幕）")
-            # 构建 ffmpeg Command
-            # -t 参数强制保持原视频时长，防止因 overlay ended而截断视频
-            cmd = [
-                "ffmpeg",
-                "-y",
-                *input_args,
-                "-filter_complex",
-                filter_complex,
-                "-map",
-                final_output,
-                "-map",
-                "0:a?",
-                "-t",
-                str(video_duration),  # 强制保持原视频时长
+        # FFmpeg concat demuxer 规范：末尾重复最后一帧确保尾段时长完整生效
+        manifest_lines.append(f"file '{_escape_ffconcat_path(last_file)}'")
+        manifest_path = temp_path / "subtitles.ffconcat"
+        manifest_path.write_text("\n".join(manifest_lines) + "\n", encoding="utf-8")
+
+        # 步骤2: 单遍 overlay 编码（30-100%，实时进度）
+        logger.debug(
+            "Single-pass rounded overlay: %d cues, %d intervals, band=[%d..%d]/%d",
+            total_segs,
+            len(timeline),
+            band_top,
+            band_bot,
+            height,
+        )
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-i",
+            video_path,
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(manifest_path),
+            "-filter_complex",
+            f"[0:v][1:v]overlay=0:{band_top}:eof_action=pass:shortest=0[v]",
+            "-map",
+            "[v]",
+            "-map",
+            "0:a?",
+        ]
+        if has_known_duration:
+            cmd.extend(["-t", f"{video_duration:.6f}"])
+        cmd.extend(
+            [
                 "-c:v",
                 "libx264",
                 "-preset",
-                "ultrafast" if not is_last_batch else preset,
+                preset,
                 "-crf",
-                "0" if not is_last_batch else str(crf),
+                str(crf),
                 "-pix_fmt",
                 "yuv420p",
                 "-c:a",
                 "copy",
-                str(batch_output),
             ]
+        )
+        if Path(output_path).suffix.lower() in {".mp4", ".mov", ".m4v"}:
+            cmd.extend(["-movflags", "+faststart"])
+        cmd.append(output_path)
 
-            if batch_idx == 0 or is_last_batch:
-                cmd_str = subprocess.list2cmdline(cmd)
-                logger.debug(f"FFmpeg cmd: {cmd_str}")
-
-            result = subprocess.run(
-                cmd,
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                creationflags=(
-                    getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-                ),
-            )
-
-            if result.returncode != 0:
-                # 把 ffmpeg 真实 stderr 尾部放进异常；日志只记简短标识，
-                # 避免超长/特殊字符 stderr 触发日志记录错误。
-                stderr_tail = (result.stderr or "").strip()[-1000:]
-                logger.error("Rounded 合成批次 %d 失败", batch_idx + 1)
-                raise RuntimeError(
-                    f"字幕合成失败（批次 {batch_idx + 1}/{total_batches}）：{stderr_tail}"
-                )
-
-            # 更新进度 (30-100%)
-            if progress_callback:
-                progress = 30 + int((batch_idx + 1) / total_batches * 70)
-                progress_callback(progress, f"合成视频 {batch_idx + 1}/{total_batches}")
-
-            # 更新当前视频，并删除上一批中间文件（不删原始输入）
-            prev_video = current_video
-            current_video = str(batch_output)
-            if prev_video != str(video_path):
-                Path(prev_video).unlink(missing_ok=True)
-
+        _run_ffmpeg_overlay(
+            cmd,
+            video_duration if has_known_duration else 0.0,
+            progress_callback,
+        )
         logger.debug("Video synthesis complete")

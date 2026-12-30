@@ -25,7 +25,7 @@
 | 上游基线 | `df59289`（对应上游 `v1.3.3`，2025-03-03；本地 `v1.3.3` 树哈希与之一致） |
 | 已筛选到 | 上游 `v2.0.0`（2026-12-30）；含 `v1.4.2..v2.0.0` 全部 104 个提交，其中上次已覆盖到 `95842ec` |
 | 上次筛选日期 | 2026-12-30 |
-| 本地对应提交 | `d348e0b`（`local-asr-bridge`；本次选择性回迁 2.0 优先项） |
+| 本地对应提交 | `local-asr-bridge` 最新提交（最近一批：2.0 第五批“单遍圆角合成与字幕渲染加固”） |
 | 下次筛选命令 | `git -C C:\Projects\VideoCaptioner -c http.proxy=http://127.0.0.1:7897 fetch upstream --tags`，然后 `git -C C:\Projects\VideoCaptioner log --no-merges --reverse --oneline v2.0.0..upstream/master` |
 
 每次筛选完成后，把“已筛选到”更新为新的 `upstream/master` 提交（并记录日期、本地对应提交和本次结论）；如果上游历史再次被重写，则先按新的上游 tag/树核对基线。
@@ -295,6 +295,18 @@
 - `08e6348` 子进程解码：`whisper_cpp.py` 与 `subprocess_helper.py` 的文本管道补 `errors="replace"`。
 - `7ab1858` Windows 入口：`main.py` 在 Windows 上统一为 `subprocess.Popen` 注入 `CREATE_NO_WINDOW`，避免打包版运行时子进程闪控制台窗口。
 - 测试与验证：更新 `tests/test_backport_companions.py`、`tests/test_translate.py`；全量 10 个测试文件共 117 项通过；同步到 `C:\Tools\VideoCaptioner`（8 个文件）并在安装版运行时验证 WhisperAPI、连字符切分、非法 UTF-8 子进程输出、日志窗口非 UTF-8/缺失文件场景；真实启动安装版主窗口成功并关闭无残留。
+
+### 2026-12-30 选择性回迁 2.0 第五批：单遍圆角合成与字幕渲染加固
+
+- `2a2f8fe` 圆角字幕单遍合成（适配本地 `app/` 结构，保留 `reference_height` 参数和竖屏短边缩放）：
+  - `app/core/subtitle/rounded_renderer.py` 移除 `BATCH_SIZE = 150` 的多批链式重编码：每条字幕先渲染透明 PNG 并记录 bbox，取共同字幕垂直带（偶数像素对齐）裁剪后，用 FFmpeg `concat` demuxer 生成按时间轴连续排列的透明叠层流，通过单个 `overlay=0:{band_top}:eof_action=pass:shortest=0` 滤镜一次编码完成。空档插入透明帧，重叠字幕按激活集合预合成并缓存；输出 `libx264`/`yuv420p`、音轨 `copy`，mp4/mov/m4v 追加 `faststart`。
+  - 本地额外优化：全帧 PNG 先写入临时目录再裁剪并立即删除，避免长字幕列表把所有 RGBA 画布同时留在内存；探测不到视频时长时不传 `-t`，用字幕末尾后 1 秒作为时间轴上界，避免输出截断或字幕丢失。
+  - 抽出 `_run_ffmpeg_overlay()`：逐行读取 stderr 解析 `time=` 并回调 30%→99%→100%，失败时异常带 FFmpeg 退出码与 stderr 尾部，回调异常或中断时终止子进程。
+- `320c1c8` 字幕渲染收尾加固：
+  - `app/core/subtitle/ass_renderer.py` 增加 `ffmpeg_supports_ass_filter()` 预检：FFmpeg 不带 libass 的 `ass` 滤镜时，在合成前抛出明确提示（安装带 libass 的完整 FFmpeg，或在字幕样式里切换为圆角背景）；抽出 `_run_ffmpeg_with_progress()` 统一进度解析与失败日志（带返回码和 stderr 尾部，异常终止子进程）；默认预览背景改由 PIL 生成 `default_bg.png`，不再调用 ffmpeg lavfi；路径转义集中到 `_filter_path()`；补充 `errors="replace"` 和 Windows 不弹窗标志；预览缓存键加入 `reference_height`。
+  - `app/core/subtitle/ass_utils.py` 按上游精简 `AssStyle` 为断行所需字段，重写 `parse_ass_info()`：样式区段用 `(?=^\[|\Z)` 收尾、按 `Format` 行字段索引解析、`Fontsize`/`MarginL`/`MarginR` 支持浮点字符串（如 `54.0`），缺字段或非法值回退默认；`wrap_ass_text()`/`auto_wrap_ass_file()` 行为不变。
+  - 本地保留 `reference_height` 与 `_check_cuda_available()` 实现，不引入上游新的 `videocaptioner.core` 路径和媒体探测模块。
+- 测试与验证：更新 `tests/test_rounded_renderer.py`，新增 `tests/test_ass_renderer.py`；全量 11 个测试文件共 134 项通过。同步到 `C:\Tools\VideoCaptioner`（3 个文件）后，在安装版运行时用真实 FFmpeg 验证：ASS 滤镜预检、4 秒带音轨视频的重叠/空档/双语圆角单遍合成（时长 4.000 秒、音轨保留、重叠帧合成、空档无字幕、字幕带外无溢出）、ASS 合成进度、160 条字幕跨旧 150 分批阈值的单遍合成（时长 5.000 秒）；重跑既有 19 项预览/合成回归全部通过。
 
 ## 选择性回迁上游的工作流
 
