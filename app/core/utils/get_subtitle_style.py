@@ -11,7 +11,9 @@ def get_subtitle_style(style_name: str) -> str:
     Returns:
         str: ASS 样式字符串，如果样式文件不存在则返回 None
     """
-    style = load_style(style_name, mode="ass")
+    style = load_style(style_name, mode="ass") or load_style(
+        "default", mode="ass"
+    )
     if style is not None:
         return style.to_ass_string()
 

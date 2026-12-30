@@ -14,6 +14,8 @@ from app.core.entities import SubtitleLayoutEnum
 from app.core.utils.logger import setup_logger
 
 from .ass_utils import auto_wrap_ass_file
+from .preview_cache import preview_path
+from .preview_cache import prune as prune_preview_cache
 
 if TYPE_CHECKING:
     from app.core.bk_asr.asr_data import ASRData
@@ -39,18 +41,23 @@ def _check_cuda_available() -> bool:
     return check_cuda_available()
 
 
-def _scale_ass_style(style_str: str, scale_factor: float) -> str:
+def _style_scale(width: int, height: int, reference_height: int = 720) -> float:
+    """样式以 720p 短边为基准缩放，竖屏不再按高度把字号放大到半屏。"""
+    return min(width, height) / reference_height
+
+
+def _scale_ass_style(
+    style_str: str, size_scale: float, width_scale: float = 1.0
+) -> str:
     """
     缩放 ASS 样式中的数值参数
 
     Args:
-        style_str: 原始 ASS 样式字符串（720P）
-        scale_factor: 缩放因子
-
-    Returns:
-        缩放后的 ASS 样式字符串
+        style_str: 原始 ASS 样式字符串（720P 基准）
+        size_scale: 字号/描边/字距/底距缩放因子（随短边）
+        width_scale: 左右边距缩放因子（随画宽，保留 max_width 百分比含义）
     """
-    if scale_factor == 1.0:
+    if size_scale == 1.0 and width_scale == 1.0:
         return style_str
 
     lines = style_str.split("\n")
@@ -61,17 +68,42 @@ def _scale_ass_style(style_str: str, scale_factor: float) -> str:
             parts = line.split(",")
             if len(parts) >= 23:
                 # parts[2]: Fontsize
-                parts[2] = str(int(float(parts[2]) * scale_factor))
+                parts[2] = str(int(float(parts[2]) * size_scale))
                 # parts[13]: Spacing
-                parts[13] = str(float(parts[13]) * scale_factor)
+                parts[13] = str(float(parts[13]) * size_scale)
                 # parts[16]: Outline
-                parts[16] = str(float(parts[16]) * scale_factor)
+                parts[16] = str(float(parts[16]) * size_scale)
+                # parts[19]/[20]: MarginL / MarginR（随画宽缩放）
+                parts[19] = str(int(float(parts[19]) * width_scale))
+                parts[20] = str(int(float(parts[20]) * width_scale))
                 # parts[21]: MarginV (垂直间距)
-                parts[21] = str(int(float(parts[21]) * scale_factor))
+                parts[21] = str(int(float(parts[21]) * size_scale))
                 line = ",".join(parts)
         scaled_lines.append(line)
 
     return "\n".join(scaled_lines)
+
+
+def top_line_margin_v(style_str: str, line_gap: int) -> Optional[int]:
+    """双语时上行（Default）的绝对 MarginV：底边距 + 副字幕行高估算 + 主副间距。"""
+    if line_gap <= 0:
+        return None
+    base: Optional[int] = None
+    sec_size: Optional[int] = None
+    for line in style_str.splitlines():
+        if not line.startswith("Style:"):
+            continue
+        parts = line.split(",")
+        if len(parts) < 23:
+            continue
+        name = parts[0].split(":", 1)[1].strip()
+        if name == "Default":
+            base = int(float(parts[21]))
+        elif name == "Secondary":
+            sec_size = int(float(parts[2]))
+    if base is None:
+        return None
+    return base + int((sec_size or 30) * 1.2) + line_gap
 
 
 def render_ass_preview(
@@ -81,6 +113,7 @@ def render_ass_preview(
     width: Optional[int] = None,
     height: Optional[int] = None,
     reference_height: int = 720,
+    line_gap: int = 0,
 ) -> str:
     """
     生成 ASS 样式字幕预览图
@@ -91,7 +124,8 @@ def render_ass_preview(
         bg_image_path: 背景图片路径
         width: 图片宽度（None=从bg_image_path自动获取）
         height: 图片高度（None=从bg_image_path自动获取）
-        reference_height: 参考高度（固定720P）
+        reference_height: 参考短边（默认 720）
+        line_gap: 双语主副字幕额外间距（基准 720p 像素）
     Returns:
         生成的预览图路径
     """
@@ -109,11 +143,24 @@ def render_ass_preview(
 
     original_text, translate_text = preview_text
 
-    # 构建对话行
+    # 内容寻址缓存：同样的样式 + 文字 + 背景 + 尺寸只渲染一次，命中直接返回
+    output_path = preview_path(
+        f"ass|{style_str}|{original_text}|{translate_text}|{bg_image_path}"
+        f"|{width}x{height}|gap{line_gap}"
+    )
+    if output_path.exists():
+        return str(output_path)
+
+    size_scale = _style_scale(width, height, reference_height)
+    width_scale = width / 1280
+    scaled_style = _scale_ass_style(style_str, size_scale, width_scale)
+
+    # 双语时给上行（Default）绝对 MarginV，制造可控的主副间距
+    top_mv = top_line_margin_v(scaled_style, int(line_gap * size_scale)) or 0
     if translate_text:
         dialogue = [
             f"Dialogue: 0,0:00:00.00,0:00:01.00,Secondary,,0,0,0,,{translate_text}",
-            f"Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,0,,{original_text}",
+            f"Dialogue: 0,0:00:00.00,0:00:01.00,Default,,0,0,{top_mv},,{original_text}",
         ]
     else:
         dialogue = [
@@ -122,19 +169,7 @@ def render_ass_preview(
 
     # 生成 ASS 内容
     ass_content = ASS_TEMPLATE.format(
-        style_str=style_str,
-        dialogue=os.linesep.join(dialogue),
-        video_width=width,
-        video_height=height,
-    )
-
-    # 从 ASS 内容中提取参考高度，根据图片高度自动缩放样式
-    scale_factor = height / reference_height
-    style_str = _scale_ass_style(style_str, scale_factor)
-
-    # 重新生成缩放后的 ASS 内容
-    ass_content = ASS_TEMPLATE.format(
-        style_str=style_str,
+        style_str=scaled_style,
         dialogue=os.linesep.join(dialogue),
         video_width=width,
         video_height=height,
@@ -180,8 +215,6 @@ def render_ass_preview(
                 )
             bg_path_obj = default_bg
 
-        # 生成预览图
-        output_path = CACHE_PATH / "ass_preview.png"
         output_path.parent.mkdir(parents=True, exist_ok=True)
 
         # 处理 ASS 文件路径（Windows 兼容）
@@ -193,11 +226,16 @@ def render_ass_preview(
         cmd = [
             "ffmpeg",
             "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
             "-i",
             str(bg_path_obj),
             "-vf",
             f"ass='{ass_file_escaped}':fontsdir='{fonts_dir_escaped}'",
             "-frames:v",
+            "1",
+            "-update",
             "1",
             str(output_path),
         ]
@@ -205,6 +243,9 @@ def render_ass_preview(
         result = subprocess.run(
             cmd,
             capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
             creationflags=(
                 getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
             ),
@@ -212,6 +253,8 @@ def render_ass_preview(
 
         if result.returncode != 0:
             logger.error(f"FFmpeg preview generation failed: {result.stderr}")
+        else:
+            prune_preview_cache()
 
         return str(output_path)
 
@@ -251,6 +294,7 @@ def render_ass_video(
     preset: str = "medium",
     progress_callback: Optional[Callable] = None,
     reference_height: int = 720,
+    line_gap: int = 0,
 ) -> None:
     """
     渲染 ASS 样式字幕到视频（硬字幕）
@@ -273,9 +317,10 @@ def render_ass_video(
     # 获取视频分辨率
     width, height = _get_video_resolution(video_path)
 
-    # 根据视频高度自动缩放样式
-    scale_factor = height / reference_height
-    style_str = _scale_ass_style(style_str, scale_factor)
+    # 按短边缩放字号、按画宽缩放左右边距（保留 max_width 百分比语义）
+    size_scale = _style_scale(width, height, reference_height)
+    width_scale = width / 1280
+    style_str = _scale_ass_style(style_str, size_scale, width_scale)
 
     # 生成临时 ASS 文件（传入实际视频分辨率）
     with tempfile.NamedTemporaryFile(
@@ -287,6 +332,7 @@ def render_ass_video(
             save_path=None,
             video_width=width,
             video_height=height,
+            line_gap=int(line_gap * size_scale),
         )
         temp_file.write(ass_content)
         temp_ass_path = temp_file.name

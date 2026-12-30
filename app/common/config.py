@@ -369,6 +369,10 @@ class Config(QConfig):
     rounded_bg_letter_spacing = RangeConfigItem(
         "RoundedBgStyle", "LetterSpacing", 0, RangeValidator(0, 20)
     )
+    rounded_bg_max_width = RangeConfigItem(
+        "RoundedBgStyle", "MaxWidth", 90, RangeValidator(30, 100)
+    )
+    rounded_bg_align = ConfigItem("RoundedBgStyle", "Align", "center")
 
     # ------------------- 保存配置 -------------------
     work_dir = ConfigItem("Save", "Work_Dir", WORK_PATH, FolderValidator())

@@ -34,15 +34,27 @@ class TaskFactory:
         Returns:
             str: 样式内容字符串，如果样式文件不存在则返回None
         """
-        style = load_style(style_name, mode="ass")
+        style = load_style(style_name, mode="ass") or load_style(
+            "default", mode="ass"
+        )
         if style is not None:
             return style.to_ass_string()
         return None
 
     @staticmethod
+    def get_style_line_gap(style_name: str) -> int:
+        """获取当前 ASS 样式的双语主副行额外间距。"""
+        style = load_style(style_name, mode="ass") or load_style(
+            "default", mode="ass"
+        )
+        return int(style.line_gap) if style is not None else 0
+
+    @staticmethod
     def get_rounded_style() -> dict:
         """获取圆角背景样式配置（优先读取当前选中的圆角样式文件）"""
-        style = load_style(cfg.subtitle_style_name.value, mode="rounded")
+        style = load_style(
+            cfg.subtitle_style_name.value, mode="rounded"
+        ) or load_style("default", mode="rounded")
         if style is not None:
             return style.to_rounded_dict()
         return {
@@ -56,6 +68,8 @@ class TaskFactory:
             "margin_bottom": cfg.rounded_bg_margin_bottom.value,
             "line_spacing": cfg.rounded_bg_line_spacing.value,
             "letter_spacing": cfg.rounded_bg_letter_spacing.value,
+            "max_width": cfg.rounded_bg_max_width.value,
+            "align": cfg.rounded_bg_align.value,
         }
 
     @staticmethod
@@ -300,6 +314,11 @@ class TaskFactory:
                 else ""
             ),
             rounded_style=TaskFactory.get_rounded_style() if use_style else None,
+            line_gap=(
+                TaskFactory.get_style_line_gap(cfg.subtitle_style_name.value)
+                if use_style
+                else 0
+            ),
         )
 
         task = SynthesisTask(

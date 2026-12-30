@@ -24,5 +24,9 @@ class RoundedBgStyle:
     line_spacing: int = 10  # 行间距
     letter_spacing: int = 0  # 字符间距
 
+    # 排版
+    max_width: int = 90  # 文本块最大宽度（占画面宽度百分比，超出则换行）
+    align: str = "center"  # 水平对齐：left / center / right
+
     # 字幕布局
     layout: SubtitleLayoutEnum = SubtitleLayoutEnum.ONLY_ORIGINAL

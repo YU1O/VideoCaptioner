@@ -263,6 +263,20 @@
 - `892474b` LLM 翻译语言枚举：本地传给 `OpenAITranslator` 的 `target_language` 已是字符串，不存在 `TargetLanguage.X` 枚举渲染问题，无需移植。
 - 测试与验证：更新 `tests/test_asr_data.py`、`tests/test_llm_agent_loop.py`，新增 `tests/test_translate.py`、`tests/test_rounded_renderer.py`；8 个测试文件全量通过；同步到 `C:\Tools\VideoCaptioner` 后完成安装版路径导入、主窗口启动、真实 ffmpeg 圆角字幕渲染冒烟验证。
 
+### 2026-12-30 选择性回迁 2.0 第二批：翻译/字幕样式/下载
+
+- `0a4515d` Google 翻译：本地 `GoogleTranslator` 改为优先请求 `translate.googleapis.com/translate_a/single`（gtx JSON），失败回退 `translate.google.com/m`；使用现代浏览器 UA，空结果/错误不写缓存。该提交里 Edge TTS、CLI、配音等改动不搬。代理下实测返回译文，直连会被当前网络重置。
+- `086c742` + `56398ae` + `8b7934d` 字幕样式核心：
+  - `SubtitleStyle` 增加 `max_width`（宽度百分比）、`align`（left/center/right）、`line_gap`（双语主副行额外间距），`SecondaryStyle` 增加独立 `bold`；旧 JSON 缺字段时使用默认值，旧副字幕沿用主字幕加粗。`to_ass_string` 输出对齐、左右边距和独立副字幕加粗，去掉多余 `\q1`。
+  - `render_ass_video` / `render_ass_preview` 按短边缩放字号、按画宽缩放左右边距，`asr_data.to_ass` 通过上行 `MarginV` 应用 `line_gap`；`SynthesisConfig`、`TaskFactory`、`video_synthesis_thread`、`video_utils` 透传；圆角渲染器支持最大宽度与左右/居中对齐，并修复复制调用方 `rounded_style` 字典的副作用。
+  - 样式设置页新增“最大宽度/水平对齐/主副行间距/副字幕加粗”控件，保留本地原有页面布局，不搬 `086c742` 的整页 UI 重设计；`load_style` 校验样式模式，`TaskFactory` 和样式页加载失败回退默认样式。
+  - 新增 `app/core/subtitle/preview_cache.py` 内容寻址预览缓存（最多 24 张），样式预览首屏立即渲染 + 连续调整 120ms 合并防抖，忽略过期预览结果；圆角预览直接写缓存文件，不再遗留临时 PNG。
+  - `bd12b27` 的新版样式注册表/资源目录重构与 `e3aeaa5` 像素宽度换行重构未整搬，前者与本地平铺样式不兼容，后者留待下一批单独处理。
+- `2a2f8fe` 下载部分：
+  - 新增 `app/core/download/bilibili.py`：匿名领取 buvid3/buvid4，解析 b23.tv/BV/av/分P，调用 `web-interface/view` + `player/playurl` 获取 MP4 直链，主 CDN 失败自动切换 `backup_url`。
+  - `app/thread/video_download_thread.py` 给 yt-dlp 注入匿名 buvid；捕获 B 站 412/403 后改走 API 回退；补充 `noplaylist`、超时/重试、`writesubtitles`、合并提示、TED/YouTube 403 兼容重试；字幕 sidecar 只认 srt/ass/vtt（忽略 `.danmaku.xml`），修正语言匹配与直链重下逻辑。上游完整 `core/download` 下载引擎不搬。
+- 测试与验证：更新 `tests/test_translate.py`、`tests/test_subtitle_style.py`，新增 `tests/test_download.py`；全量 9 个测试文件通过；同步到 `C:\Tools\VideoCaptioner` 后完成哈希校验、安装版导入、真实 ffmpeg ASS 预览/视频合成冒烟、主窗口启动验证；B 站公共 API 实测可取得视频信息和直链。
+
 ## 选择性回迁上游的工作流
 
 ### 1. 确认工作区干净并更新上游引用

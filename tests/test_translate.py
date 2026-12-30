@@ -5,7 +5,11 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from app.core.subtitle_processor.translate import BingTranslator, TranslatorType
+from app.core.subtitle_processor.translate import (
+    BingTranslator,
+    GoogleTranslator,
+    TranslatorType,
+)
 
 
 BING_PAGE = (
@@ -161,6 +165,84 @@ class BingTranslatorTest(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             translator._translate_chunk({"1": "hello"})
         self.assertEqual(translator.cache_manager.stored, [])
+
+
+class GoogleTranslatorTest(unittest.TestCase):
+    def make_translator(self, session):
+        translator = object.__new__(GoogleTranslator)
+        translator.session = session
+        translator.api_endpoint = (
+            "https://translate.googleapis.com/translate_a/single"
+        )
+        translator.endpoint = "https://translate.google.com/m"
+        translator.headers = {"User-Agent": "test"}
+        translator.timeout = 5
+        translator.target_language = "简体中文"
+        translator.lang_map = {"简体中文": "zh-CN"}
+        translator.last_error = ""
+        translator.cache_manager = FakeCacheManager()
+        return translator
+
+    def test_gtx_success_skips_mobile_fallback(self):
+        class Session:
+            def __init__(self):
+                self.urls = []
+
+            def get(self, url, **kwargs):
+                self.urls.append(url)
+                return FakeResponse(
+                    text="ok",
+                    payload=[
+                        [
+                            ["你好", "hello", None, None, 10],
+                            ["世界", "world", None, None, 10],
+                        ]
+                    ],
+                )
+
+        session = Session()
+        translator = self.make_translator(session)
+        result = translator._translate_chunk({"1": "hello world"})
+        self.assertEqual(result, {"1": "你好世界"})
+        self.assertEqual(len(session.urls), 1)
+        self.assertIn("translate_a/single", session.urls[0])
+        self.assertEqual(len(translator.cache_manager.stored), 1)
+        self.assertEqual(
+            translator.cache_manager.stored[0][2], TranslatorType.GOOGLE.value
+        )
+
+    def test_gtx_failure_falls_back_to_mobile_html(self):
+        class Session:
+            def __init__(self):
+                self.urls = []
+
+            def get(self, url, **kwargs):
+                self.urls.append(url)
+                if "translate_a/single" in url:
+                    raise RuntimeError("gtx blocked")
+                return FakeResponse(
+                    text='<div class="t0">你好 &amp; 世界</div>'
+                )
+
+        session = Session()
+        translator = self.make_translator(session)
+        result = translator._translate_chunk({"1": "hello"})
+        self.assertEqual(result, {"1": "你好 & 世界"})
+        self.assertEqual(len(session.urls), 2)
+        self.assertTrue(session.urls[1].startswith(translator.endpoint))
+
+    def test_empty_result_returns_error_and_is_not_cached(self):
+        class Session:
+            def get(self, url, **kwargs):
+                if "translate_a/single" in url:
+                    return FakeResponse(text="ok", payload=[[["", "", None, None, 10]]])
+                return FakeResponse(text="")
+
+        translator = self.make_translator(Session())
+        result = translator._translate_chunk({"1": "hello"})
+        self.assertEqual(result, {"1": "ERROR"})
+        self.assertEqual(translator.cache_manager.stored, [])
+        self.assertTrue(translator.last_error)
 
 
 if __name__ == "__main__":

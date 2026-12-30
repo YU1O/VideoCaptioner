@@ -468,6 +468,7 @@ class ASRData:
         save_path: str = None,
         video_width: int = 1280,
         video_height: int = 720,
+        line_gap: int = 0,
     ) -> str:
         """转换为ASS字幕格式
 
@@ -504,7 +505,18 @@ class ASRData:
             "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n"
         )
 
-        dialogue_template = "Dialogue: 0,{},{},{},,0,0,0,,{}\n"
+        # 双语时给上行（Default）一个绝对 MarginV，制造可控的主副间距。
+        # line_gap<=0 时沿用 libass 默认紧贴堆叠（存量零回归）。
+        from app.core.subtitle.ass_renderer import top_line_margin_v
+
+        top_mv = top_line_margin_v(style_str, line_gap)
+        top_mv = top_mv if top_mv is not None else 0
+
+        def _dlg(start, end, style, text, marginv=0):
+            return (
+                f"Dialogue: 0,{start},{end},{style},,0,0,{marginv},,{text}\n"
+            )
+
         for seg in self.segments:
             start_time, end_time = seg.to_ass_ts()
             # ASS 对话文本内换行需要用 \N
@@ -520,39 +532,27 @@ class ASRData:
 
             if layout == "译文在上":
                 if has_translation:
-                    # 先写译文(Default)显示在上，后写原文(Secondary)显示在下
-                    ass_content += dialogue_template.format(
-                        start_time, end_time, "Default", translated
-                    )
-                    ass_content += dialogue_template.format(
-                        start_time, end_time, "Secondary", original
+                    # Secondary(原文)先写（渲染在下），Default(译文)后写（渲染在上）
+                    ass_content += _dlg(start_time, end_time, "Secondary", original)
+                    ass_content += _dlg(
+                        start_time, end_time, "Default", translated, top_mv
                     )
                 else:
-                    ass_content += dialogue_template.format(
-                        start_time, end_time, "Default", original
-                    )
+                    ass_content += _dlg(start_time, end_time, "Default", original)
             elif layout == "原文在上":
                 if has_translation:
-                    # 先写原文(Default)显示在上，后写译文(Secondary)显示在下
-                    ass_content += dialogue_template.format(
-                        start_time, end_time, "Default", original
-                    )
-                    ass_content += dialogue_template.format(
-                        start_time, end_time, "Secondary", translated
+                    # Secondary(译文)先写（渲染在下），Default(原文)后写（渲染在上）
+                    ass_content += _dlg(start_time, end_time, "Secondary", translated)
+                    ass_content += _dlg(
+                        start_time, end_time, "Default", original, top_mv
                     )
                 else:
-                    ass_content += dialogue_template.format(
-                        start_time, end_time, "Default", original
-                    )
+                    ass_content += _dlg(start_time, end_time, "Default", original)
             elif layout == "仅原文":
-                ass_content += dialogue_template.format(
-                    start_time, end_time, "Default", original
-                )
+                ass_content += _dlg(start_time, end_time, "Default", original)
             elif layout == "仅译文":
                 text = translated if has_translation else original
-                ass_content += dialogue_template.format(
-                    start_time, end_time, "Default", text
-                )
+                ass_content += _dlg(start_time, end_time, "Default", text)
 
         if save_path:
             # 处理Windows长路径问题

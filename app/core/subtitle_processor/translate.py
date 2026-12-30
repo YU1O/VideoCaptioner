@@ -531,9 +531,13 @@ class GoogleTranslator(BaseTranslator):
             update_callback=update_callback,
         )
         self.session = requests.Session()
-        self.endpoint = "http://translate.google.com/m"
+        self.api_endpoint = "https://translate.googleapis.com/translate_a/single"
+        self.endpoint = "https://translate.google.com/m"
         self.headers = {
-            "User-Agent": "Mozilla/4.0 (compatible;MSIE 6.0;Windows NT 5.1;SV1;.NET CLR 1.1.4322;.NET CLR 2.0.50727;.NET CLR 3.0.04506.30)"
+            "User-Agent": (
+                "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+            )
         }
         self.lang_map = {
             "简体中文": "zh-CN",
@@ -550,6 +554,56 @@ class GoogleTranslator(BaseTranslator):
             "土耳其语": "tr",
         }
 
+    def _translate_via_gtx(
+        self, text: str, target_lang: str
+    ) -> Optional[str]:
+        """优先走 translate_a/single JSON 接口（无 HTML 抓取、抗 /m 429）。"""
+        response = self.session.get(
+            self.api_endpoint,
+            params={
+                "client": "gtx",
+                "sl": "auto",
+                "tl": target_lang,
+                "dt": "t",
+                "q": text,
+            },
+            headers=self.headers,
+            timeout=self.timeout,
+        )
+        response.raise_for_status()
+        payload = response.json()
+        if isinstance(payload, list) and payload and isinstance(payload[0], list):
+            translated = "".join(
+                str(part[0])
+                for part in payload[0]
+                if isinstance(part, list) and part and part[0]
+            ).strip()
+            if translated:
+                return translated
+        return None
+
+    def _translate_via_mobile(
+        self, text: str, target_lang: str
+    ) -> Optional[str]:
+        """回退到 /m 页面抓取；gtx 不可用或返回空时使用。"""
+        response = self.session.get(
+            self.endpoint,
+            params={"tl": target_lang, "sl": "auto", "q": text},
+            headers=self.headers,
+            timeout=self.timeout,
+        )
+        if getattr(response, "status_code", 200) == 400:
+            return None
+        response.raise_for_status()
+        re_result = re.findall(
+            r'(?s)class="(?:t0|result-container)">(.*?)<', response.text
+        )
+        if re_result:
+            translated = html.unescape(re_result[0]).strip()
+            if translated:
+                return translated
+        return None
+
     def _translate_chunk(self, subtitle_chunk: Dict[str, str]) -> Dict[str, str]:
         """翻译字幕块"""
         result = {}
@@ -560,6 +614,10 @@ class GoogleTranslator(BaseTranslator):
 
         for idx, text in subtitle_chunk.items():
             try:
+                if not text.strip():
+                    result[idx] = text
+                    continue
+
                 # 检查缓存
                 cache_params = {"target_language": target_lang}
                 cache_result = self.cache_manager.get_translation(
@@ -572,38 +630,40 @@ class GoogleTranslator(BaseTranslator):
                     continue
 
                 text = text[:5000]  # google translate max length
-                response = self.session.get(
-                    self.endpoint,
-                    params={"tl": target_lang, "sl": "auto", "q": text},
-                    headers=self.headers,
-                    timeout=self.timeout,
-                )
+                translated_text = None
 
-                if response.status_code == 400:
-                    result[idx] = "TRANSLATION ERROR"
-                    continue
+                try:
+                    translated_text = self._translate_via_gtx(text, target_lang)
+                except Exception as gtx_err:
+                    self.last_error = str(gtx_err)
+                    logger.debug(
+                        f"Google gtx 接口失败 {idx}，回退 /m: {gtx_err}"
+                    )
 
-                response.raise_for_status()
-                re_result = re.findall(
-                    r'(?s)class="(?:t0|result-container)">(.*?)<', response.text
-                )
-                if re_result:
-                    translated_text = html.unescape(re_result[0])
-                    if translated_text.strip():
-                        # 保存到缓存（空译文/错误结果不写入缓存）
-                        self.cache_manager.set_translation(
-                            text,
-                            translated_text,
-                            TranslatorType.GOOGLE.value,
-                            **cache_params,
+                if not translated_text:
+                    try:
+                        translated_text = self._translate_via_mobile(
+                            text, target_lang
                         )
-                        result[idx] = translated_text
-                    else:
-                        result[idx] = "ERROR"
-                        logger.warning(f"Google翻译返回空结果: {idx}")
+                    except Exception as mobile_err:
+                        self.last_error = str(mobile_err)
+                        logger.error(
+                            f"Google /m 回退失败 {idx}: {mobile_err}"
+                        )
+
+                if translated_text:
+                    # 保存到缓存（空译文/错误结果不写入缓存）
+                    self.cache_manager.set_translation(
+                        text,
+                        translated_text,
+                        TranslatorType.GOOGLE.value,
+                        **cache_params,
+                    )
+                    result[idx] = translated_text
                 else:
+                    self.last_error = self.last_error or "Google 翻译返回空结果"
                     result[idx] = "ERROR"
-                    logger.warning(f"无法从Google翻译响应中提取翻译结果: {idx}")
+                    logger.warning(f"Google翻译返回空结果或无法解析: {idx}")
             except Exception as e:
                 self.last_error = str(e)
                 logger.error(f"Google翻译失败 {idx}: {str(e)}")

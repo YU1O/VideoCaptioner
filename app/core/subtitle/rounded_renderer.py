@@ -14,6 +14,8 @@ from app.core.entities import SubtitleLayoutEnum
 from app.core.utils.logger import setup_logger
 
 from .font_utils import FontType, get_font
+from .preview_cache import preview_path
+from .preview_cache import prune as prune_preview_cache
 from .styles import RoundedBgStyle
 from .text_utils import hex_to_rgba, wrap_text
 
@@ -54,7 +56,8 @@ def render_text_block(
     draw: ImageDraw.ImageDraw,
     texts: List[str],
     font: FontType,
-    center_x: int,
+    usable_left: int,
+    usable_right: int,
     top_y: float,
     style: RoundedBgStyle,
 ) -> float:
@@ -65,7 +68,8 @@ def render_text_block(
         draw: PIL ImageDraw 对象
         texts: 文本行列表
         font: 字体对象
-        center_x: 水平中心位置
+        usable_left: 可用区域左边界
+        usable_right: 可用区域右边界
         top_y: 顶部 y 坐标
         style: 样式配置
 
@@ -94,10 +98,15 @@ def render_text_block(
     line_height = max(h for w, h in line_sizes)
     total_height = line_height * len(texts) + style.line_spacing * (len(texts) - 1)
 
-    # 绘制共享背景
+    # 绘制共享背景（按 align 在可用区域内对齐）
     bg_width = max_width + style.padding_h * 2
     bg_height = total_height + style.padding_v * 2
-    bg_left = center_x - bg_width // 2
+    if style.align == "left":
+        bg_left = usable_left
+    elif style.align == "right":
+        bg_left = usable_right - bg_width
+    else:
+        bg_left = usable_left + (usable_right - usable_left - bg_width) // 2
     bg_top = top_y
 
     draw.rounded_rectangle(
@@ -110,7 +119,12 @@ def render_text_block(
     y = bg_top + style.padding_v
     for i, text in enumerate(texts):
         w, h = line_sizes[i]
-        x = center_x - w // 2
+        if style.align == "left":
+            x = bg_left + style.padding_h
+        elif style.align == "right":
+            x = bg_left + bg_width - style.padding_h - w
+        else:
+            x = bg_left + (bg_width - w) // 2
         y_offset = line_offsets[i]
         text_y = y - y_offset  # 补偿垂直偏移，使文本视觉居中
 
@@ -154,20 +168,24 @@ def render_subtitle_image(
     draw = ImageDraw.Draw(image)
     font = get_font(style.font_size, style.font_name)
 
-    # 换行处理（额外留 40px 边距防止文字贴边）
-    extra_margin = int(width * 0.1)
+    max_pct = style.max_width if 0 < style.max_width <= 100 else 90
+    usable_width = int(width * max_pct / 100)
+    usable_left = (width - usable_width) // 2
+    usable_right = usable_left + usable_width
+    # 背景框宽度 = 文本宽度 + 左右 padding，必须一起限制在可用宽度内
+    text_max_w = max(1, usable_width - style.padding_h * 2)
+
+    # 换行处理（按最大宽度和字符间距精确测量）
     primary_lines = (
-        wrap_text(primary_text, font, width, style.padding_h, extra_margin=extra_margin)
+        wrap_text(primary_text, font, text_max_w, spacing=style.letter_spacing)
         if primary_text
         else []
     )
     secondary_lines = (
-        wrap_text(secondary_text, font, width, style.padding_h, extra_margin=extra_margin)
+        wrap_text(secondary_text, font, text_max_w, spacing=style.letter_spacing)
         if secondary_text
         else []
     )
-
-    center_x = width // 2
 
     # 计算总高度
     def calc_block_height(lines: List[str]) -> float:
@@ -189,12 +207,50 @@ def render_subtitle_image(
     # 渲染文本块
     current_y = start_y
     if primary_lines:
-        h = render_text_block(draw, primary_lines, font, center_x, current_y, style)
+        h = render_text_block(
+            draw,
+            primary_lines,
+            font,
+            usable_left,
+            usable_right,
+            current_y,
+            style,
+        )
         current_y += h + gap
     if secondary_lines:
-        render_text_block(draw, secondary_lines, font, center_x, current_y, style)
+        render_text_block(
+            draw,
+            secondary_lines,
+            font,
+            usable_left,
+            usable_right,
+            current_y,
+            style,
+        )
 
     return image
+
+
+def _scale_rounded_style(
+    style: RoundedBgStyle,
+    width: int,
+    height: int,
+    reference_height: int = 720,
+) -> RoundedBgStyle:
+    """样式以 720p 短边为基准缩放；竖屏不再按高度过度放大字号。"""
+    scale_factor = min(width, height) / reference_height
+    if scale_factor == 1.0:
+        return style
+    return replace(
+        style,
+        font_size=max(1, int(style.font_size * scale_factor)),
+        corner_radius=int(style.corner_radius * scale_factor),
+        padding_h=int(style.padding_h * scale_factor),
+        padding_v=int(style.padding_v * scale_factor),
+        margin_bottom=int(style.margin_bottom * scale_factor),
+        line_spacing=int(style.line_spacing * scale_factor),
+        letter_spacing=int(style.letter_spacing * scale_factor),
+    )
 
 
 def render_preview(
@@ -240,29 +296,24 @@ def render_preview(
     # 确保 width 和 height 不为 None（类型收窄）
     assert width is not None and height is not None
 
-    # 从样式中获取参考高度，根据图片高度自动缩放样式
-    scale_factor = height / reference_height
+    output_path = preview_path(
+        f"rounded|{primary_text}|{secondary_text}|{width}x{height}"
+        f"|{reference_height}|{bg_image_path}|{style!r}"
+    )
+    if output_path.exists():
+        return str(output_path)
 
-    if scale_factor != 1.0:
-        style = replace(
-            style,
-            font_size=int(style.font_size * scale_factor),
-            corner_radius=int(style.corner_radius * scale_factor),
-            padding_h=int(style.padding_h * scale_factor),
-            padding_v=int(style.padding_v * scale_factor),
-            margin_bottom=int(style.margin_bottom * scale_factor),
-            line_spacing=int(style.line_spacing * scale_factor),
-            letter_spacing=int(style.letter_spacing * scale_factor),
-        )
+    # 按短边缩放样式，避免竖屏字号过大
+    style = _scale_rounded_style(style, width, height, reference_height)
 
     # 渲染字幕并叠加
     subtitle_img = render_subtitle_image(primary_text, secondary_text, width, height, style)
     background.paste(subtitle_img, (0, 0), subtitle_img)
 
-    # 保存到临时目录
-    with tempfile.NamedTemporaryFile(mode="wb", suffix=".png", delete=False) as tmp_file:
-        background.save(tmp_file, "PNG")
-        return tmp_file.name
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    background.save(output_path, "PNG")
+    prune_preview_cache()
+    return str(output_path)
 
 
 def render_rounded_video(
@@ -317,23 +368,12 @@ def render_rounded_video(
     # 获取视频信息
     width, height, video_duration = _get_video_info(video_path)
 
-    # 构建并缩放样式
-    style_config = rounded_style or {}
+    # 构建并缩放样式（复制字典，避免把 layout 写回调用方配置）
+    style_config = dict(rounded_style or {})
     style_config["layout"] = layout
-    style = RoundedBgStyle(**style_config)
-
-    scale_factor = height / reference_height
-    if scale_factor != 1.0:
-        style = replace(
-            style,
-            font_size=int(style.font_size * scale_factor),
-            corner_radius=int(style.corner_radius * scale_factor),
-            padding_h=int(style.padding_h * scale_factor),
-            padding_v=int(style.padding_v * scale_factor),
-            margin_bottom=int(style.margin_bottom * scale_factor),
-            line_spacing=int(style.line_spacing * scale_factor),
-            letter_spacing=int(style.letter_spacing * scale_factor),
-        )
+    style = _scale_rounded_style(
+        RoundedBgStyle(**style_config), width, height, reference_height
+    )
 
     with tempfile.TemporaryDirectory(prefix="rounded_subtitle_") as temp_dir:
         temp_path = Path(temp_dir)

@@ -737,6 +737,7 @@ class SynthesisConfig:
     # 字幕样式配置
     ass_style: str = ""
     rounded_style: Optional[dict] = None
+    line_gap: int = 0
 
 
 @dataclass

@@ -29,6 +29,7 @@ class SecondaryStyle:
     outline_color: str = "#000000"
     outline_width: float = 2.0
     spacing: float = 0.8
+    bold: bool = True
 
 
 @dataclass
@@ -47,6 +48,8 @@ class SubtitleStyle:
     # -- Common --
     font_name: str = "Noto Sans SC"
     font_size: int = 42
+    max_width: Optional[int] = None  # 占画面宽度百分比；ASS 默认 100，圆角默认 90
+    align: str = "center"  # 水平对齐：left / center / right
 
     # -- ASS mode fields --
     primary_color: str = "#65ff5a"
@@ -55,6 +58,7 @@ class SubtitleStyle:
     bold: bool = True
     spacing: float = 3.2
     margin_bottom: int = 30
+    line_gap: int = 0  # 双语主副字幕之间的额外间距
     secondary: Optional[SecondaryStyle] = None
 
     # -- Rounded mode fields --
@@ -76,11 +80,20 @@ class SubtitleStyle:
         primary = _hex_to_ass(self.primary_color)
         outline = _hex_to_ass(self.outline_color)
         bold_flag = -1 if self.bold else 0
+        align = {"left": 1, "center": 2, "right": 3}.get(self.align, 2)
+        max_width = (
+            self.max_width
+            if self.max_width is not None and 0 < self.max_width <= 100
+            else 100
+        )
+        margin_lr = _ass_margin_lr(max_width)
 
         sec = self.secondary or SecondaryStyle(
             font_name=self.font_name,
-            font_size=int(self.font_size * 0.7),
+            font_size=max(8, int(self.font_size * 0.72)),
+            bold=self.bold,
         )
+        sec_bold_flag = -1 if sec.bold else 0
         sec_color = _hex_to_ass(sec.color)
         sec_outline = _hex_to_ass(sec.outline_color)
 
@@ -95,13 +108,13 @@ class SubtitleStyle:
             f"Style: Default,{self.font_name},{self.font_size},"
             f"{primary},&H000000FF,{outline},&H00000000,"
             f"{bold_flag},0,0,0,100,100,{self.spacing},0,1,"
-            f"{self.outline_width},0,2,10,10,{self.margin_bottom},1,\\q1"
+            f"{self.outline_width},0,{align},{margin_lr},{margin_lr},{self.margin_bottom},1"
         )
         secondary_line = (
             f"Style: Secondary,{sec.font_name},{sec.font_size},"
             f"{sec_color},&H000000FF,{sec_outline},&H00000000,"
-            f"{bold_flag},0,0,0,100,100,{sec.spacing},0,1,"
-            f"{sec.outline_width},0,2,10,10,{self.margin_bottom},1,\\q1"
+            f"{sec_bold_flag},0,0,0,100,100,{sec.spacing},0,1,"
+            f"{sec.outline_width},0,{align},{margin_lr},{margin_lr},{self.margin_bottom},1"
         )
         return f"{header}\n{default_line}\n{secondary_line}"
 
@@ -118,11 +131,17 @@ class SubtitleStyle:
             "margin_bottom": self.margin_bottom_rounded,
             "line_spacing": self.line_spacing,
             "letter_spacing": self.letter_spacing,
+            "max_width": self.max_width if self.max_width is not None else 90,
+            "align": self.align or "center",
         }
 
     def to_json_dict(self) -> dict:
         """Serialize to a JSON-friendly dict (for saving)."""
-        d: dict = {"name": self.name, "description": self.description, "mode": self.mode.value}
+        d: dict = {
+            "name": self.name,
+            "description": self.description,
+            "mode": self.mode.value,
+        }
         if self.mode == StyleMode.ROUNDED:
             d.update(self.to_rounded_dict())
         else:
@@ -135,6 +154,9 @@ class SubtitleStyle:
                 "bold": self.bold,
                 "spacing": self.spacing,
                 "margin_bottom": self.margin_bottom,
+                "max_width": self.max_width if self.max_width is not None else 100,
+                "align": self.align or "center",
+                "line_gap": self.line_gap,
             })
             if self.secondary:
                 d["secondary"] = asdict(self.secondary)
@@ -153,9 +175,6 @@ class SubtitleStyle:
             mode = StyleMode.ROUNDED
         else:
             mode = StyleMode.ASS
-        sec_data = data.get("secondary")
-        secondary = SecondaryStyle(**sec_data) if isinstance(sec_data, dict) else None
-
         if mode == StyleMode.ROUNDED:
             return cls(
                 name=data.get("name", ""),
@@ -163,6 +182,8 @@ class SubtitleStyle:
                 mode=mode,
                 font_name=data.get("font_name", cls.font_name),
                 font_size=data.get("font_size", cls.font_size),
+                max_width=data.get("max_width", 90),
+                align=data.get("align", "center"),
                 text_color=data.get("text_color", cls.text_color),
                 bg_color=data.get("bg_color", cls.bg_color),
                 corner_radius=data.get("corner_radius", cls.corner_radius),
@@ -173,18 +194,31 @@ class SubtitleStyle:
                 letter_spacing=data.get("letter_spacing", cls.letter_spacing),
             )
 
+        primary_bold = bool(data.get("bold", True))
+        sec_data = data.get("secondary")
+        if isinstance(sec_data, dict):
+            # 旧样式只存主字幕 bold（当时主副共用），副字幕缺省时沿用主字幕加粗，
+            # 保证历史样式渲染不变；新样式可独立设置副字幕加粗。
+            sec_data = {"bold": primary_bold, **sec_data}
+            secondary = SecondaryStyle(**sec_data)
+        else:
+            secondary = None
+
         return cls(
             name=data.get("name", ""),
             description=data.get("description", ""),
             mode=mode,
             font_name=data.get("font_name", cls.font_name),
             font_size=data.get("font_size", cls.font_size),
+            max_width=data.get("max_width", 100),
+            align=data.get("align", "center"),
             primary_color=data.get("primary_color", cls.primary_color),
             outline_color=data.get("outline_color", cls.outline_color),
             outline_width=data.get("outline_width", cls.outline_width),
-            bold=data.get("bold", cls.bold),
+            bold=primary_bold,
             spacing=data.get("spacing", cls.spacing),
             margin_bottom=data.get("margin_bottom", cls.margin_bottom),
+            line_gap=data.get("line_gap", 0),
             secondary=secondary,
         )
 
@@ -278,7 +312,9 @@ def load_style(
     exact = styles_dir / f"{name}.json"
     if exact.exists():
         try:
-            return SubtitleStyle.from_file(exact)
+            style = SubtitleStyle.from_file(exact)
+            if not mode or style.mode.value == mode:
+                return style
         except Exception:
             pass
 
@@ -291,7 +327,9 @@ def load_style(
         prefixed = styles_dir / f"{prefix}{name}.json"
         if prefixed.exists():
             try:
-                return SubtitleStyle.from_file(prefixed)
+                style = SubtitleStyle.from_file(prefixed)
+                if not mode or style.mode.value == mode:
+                    return style
             except Exception:
                 pass
 
@@ -334,6 +372,13 @@ def available_style_names(styles_dir: Optional[Path] = None) -> List[str]:
 def _default_styles_dir() -> Path:
     from app.config import SUBTITLE_STYLE_PATH
     return SUBTITLE_STYLE_PATH
+
+
+def _ass_margin_lr(max_width: int) -> int:
+    """最大宽度百分比 -> ASS 左右边距（基准宽度 1280）。"""
+    if max_width >= 100:
+        return 10
+    return int(1280 * (100 - max_width) / 200)
 
 
 def _hex_to_ass(hex_color: str) -> str:
@@ -385,6 +430,7 @@ def _parse_ass_txt(content: str, stem: str = "") -> SubtitleStyle:
             secondary_kwargs["font_size"] = int(parts[2])
             secondary_kwargs["color"] = _ass_color_to_hex(parts[3])
             secondary_kwargs["outline_color"] = _ass_color_to_hex(parts[5])
+            secondary_kwargs["bold"] = parts[7].strip() == "-1"
             secondary_kwargs["spacing"] = float(parts[13])
             secondary_kwargs["outline_width"] = float(parts[16])
 

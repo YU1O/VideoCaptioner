@@ -61,6 +61,7 @@ class VideoSynthesisThread(QThread):
                     subtitle_layout=render_layout,
                     ass_style=config.ass_style,
                     rounded_style=config.rounded_style,
+                    line_gap=getattr(config, "line_gap", 0),
                     crf=crf,
                     preset=preset,
                     progress_callback=self.progress_callback,

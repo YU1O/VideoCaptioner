@@ -249,9 +249,7 @@ def auto_wrap_ass_file(
     if video_width is None:
         video_width = ass_info.video_width
 
-    # 使用95%宽度作为最大文本宽度
-    max_text_width = int(video_width * 0.95)
-
+    # 文本最大宽度按样式的左右边距计算（与 ASS max_width / MarginL,R 保持一致）
     def process_dialogue_line(match):
         """处理每一行对话"""
         full_line = match.group(0)
@@ -264,6 +262,11 @@ def auto_wrap_ass_file(
         # 获取该样式对应的字体信息
         style = ass_info.get_style(style_name)
         text_part = match.group(1)
+
+        available_width = video_width - style.margin_l - style.margin_r
+        if available_width <= 0:
+            available_width = int(video_width * 0.95)
+        max_text_width = max(1, int(available_width * 0.98))
 
         # 使用实际字体渲染进行换行（考虑字符间距）
         wrapped_text = wrap_ass_text(
