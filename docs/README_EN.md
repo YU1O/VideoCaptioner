@@ -4,9 +4,18 @@
   <h1>VideoCaptioner</h1>
   <p>An LLM-powered video subtitle processing assistant, supporting speech recognition, subtitle segmentation, optimization, and translation.</p>
 
-  [简体中文](./README.md) / [正體中文](./docs/README_TW.md) / English / [日本語](./docs/README_JA.md)
+  [简体中文](../README.md) / [正體中文](./README_TW.md) / English / [日本語](./README_JA.md)
 
 </div>
+
+> Personal fork note: This repository is based on WEIFENG2333/VideoCaptioner v1.3.3 (df59289), with selected upstream changes backported up to v2.0.0 (2026-12-30). Main changes:
+>
+> - Local ASR: Qwen3-ASR / MOSS-Transcribe-Diarize local bridges and audio preprocessing;
+> - Hard subtitles: bridges to local Paddle-OCR PP-OCRv6 (plus Korean PP-OCRv5), with single-file and batch hard-subtitle extraction;
+> - Dubbing: supports Edge, local IndexTTS 2.0/2.5 (voice cloning), SiliconFlow, Gemini, and OpenAI-compatible TTS, with multi-speaker support, text reading, voice presets, and generic voice design;
+> - Other: newer download engine, subtitle styles, single-pass rounded subtitle composition, and fixes for subtitle processing and UI stability.
+>
+> See [docs/fork-upstream.md](./fork-upstream.md) for detailed changes and upstream backport history, and [docs/cli.md](./cli.md) for the thin CLI adapter.
 
 ## 📖 Introduction
 
@@ -19,6 +28,8 @@ The latest version now supports VAD, vocal separation, word-level timestamps, ba
 - 🔄 AI subtitle multi-threading optimization and translation, adjusting subtitle format and making expressions more idiomatic and professional.
 - 🎬 Supports batch video subtitle synthesis, improving processing efficiency.
 - 📝 Intuitive subtitle editing and viewing interface, supporting real-time preview and quick editing.
+- 🔤 Hard-subtitle OCR extraction: extracts burned-in subtitles through a local Paddle-OCR bridge, supports Chinese/English/Japanese and Korean models, a configurable Paddle-OCR directory at the top-right of the Hard Subtitle page, sending results to subtitle optimization and translation, and batch hard-subtitle extraction.
+- 🎙️ Dubbing TTS: Edge, local IndexTTS voice cloning, SiliconFlow, Gemini, and OpenAI-compatible endpoints; supports multiple speakers, text reading, voice presets, and voice design.
 - 🤖 Low model token consumption, and built-in basic LLM model to ensure out-of-the-box use.
 
 ## 📸 Interface Preview
@@ -37,7 +48,7 @@ Processing a 14-minute 1080P [English TED video from Bilibili](https://www.bilib
 
 Based on backend calculations, the cost for model optimization and translation was less than ¥0.01 (calculated using OpenAI's official pricing).
 
-For detailed results of subtitle and video synthesis, please refer to the [TED Video Test](./docs/test.md).
+For detailed results of subtitle and video synthesis, please refer to the [TED Video Test](./test.md).
 
 
 ## 🚀 Quick Start
@@ -46,7 +57,7 @@ For detailed results of subtitle and video synthesis, please refer to the [TED V
 
 The software is lightweight, with a package size of less than 60MB, and includes all necessary environments. Download and run directly.
 
-1. Download the latest version of the executable from the [Release](https://github.com/WEIFENG2333/VideoCaptioner/releases) page. Or: [Lanzou Cloud Download](https://wwwm.lanzoue.com/iam1L2n8n3za)
+1. Download the upstream executable from the [Release](https://github.com/WEIFENG2333/VideoCaptioner/releases) page (this personal fork does not publish its own installer). Or: [Lanzou Cloud Download](https://wwwm.lanzoue.com/iam1L2n8n3za)
 
 2. Open the installer to install.
 
@@ -73,7 +84,7 @@ brew install python@3.**
 
 2. Clone the project
 ```bash
-git clone https://github.com/WEIFENG2333/VideoCaptioner.git
+git clone https://github.com/YU1O/VideoCaptioner.git
 cd VideoCaptioner
 ```
 
@@ -98,7 +109,7 @@ The current application is relatively basic.  We welcome PR contributions.
 ### 1. Clone the project
 
 ```bash
-git clone https://github.com/WEIFENG2333/VideoCaptioner.git
+git clone https://github.com/YU1O/VideoCaptioner.git
 cd VideoCaptioner
 ```
 
@@ -166,7 +177,7 @@ The software fully utilizes the advantages of Large Language Models (LLMs) in un
 | Configuration Item | Description |
 |--------|------|
 | Built-in Model | The software includes a basic large language model (`gpt-4o-mini`), which can be used without configuration (public service is unstable). |
-| API Support | Supports standard OpenAI API format. Compatible with [SiliconCloud](https://cloud.siliconflow.cn/i/HF95kaoz), [DeepSeek](https://platform.deepseek.com/), [Ollama](https://ollama.com/blog/openai-compatibility), etc. <br>For configuration methods, please refer to the [Configuration Documentation](./docs/llm_config.md). |
+| API Support | Supports standard OpenAI API format. Compatible with [SiliconCloud](https://cloud.siliconflow.cn/i/HF95kaoz), [DeepSeek](https://platform.deepseek.com/), [Ollama](https://ollama.com/blog/openai-compatibility), etc. <br>For configuration methods, please refer to the [Configuration Documentation](./llm_config.md). |
 
 Recommended models: For higher quality, choose `Claude-3.5-sonnet` or `gpt-4o`.
 
@@ -219,7 +230,7 @@ If you encounter the following situations when using the URL download function:
 2. Only lower resolution videos can be downloaded.
 3. Verification is required when network conditions are poor.
 
-- Please refer to the [Cookie Configuration Instructions](./docs/get_cookies.md) to obtain cookie information and place the `cookies.txt` file in the `AppData` directory of the software installation directory to download high-quality videos normally.
+- Please refer to the [Cookie Configuration Instructions](./get_cookies.md) to obtain cookie information and place the `cookies.txt` file in the `AppData` directory of the software installation directory to download high-quality videos normally.
 
 ## 💡 Software Process Introduction
 

@@ -4,9 +4,18 @@
   <h1>VideoCaptioner</h1>
   <p>音声認識、字幕のセグメンテーション、最適化、翻訳をサポートするLLM駆動のビデオ字幕処理アシスタント。</p>
 
-  [简体中文](./README.md) / [正體中文](./docs/README_TW.md) / [English](./docs/READNE_EN.md) / 日本語
+  [简体中文](../README.md) / [正體中文](./README_TW.md) / [English](./README_EN.md) / 日本語
 
 </div>
+
+> 個人フォークについて：このリポジトリは WEIFENG2333/VideoCaptioner の v1.3.3（df59289）をベースに、上流の変更を選択的に v2.0.0（2026-12-30）まで取り込んだものです。主な変更点：
+>
+> - ローカル ASR：Qwen3-ASR / MOSS-Transcribe-Diarize のローカルブリッジと音声前処理
+> - ハードサブ：ローカル Paddle-OCR PP-OCRv6（韓国語は PP-OCRv5）にブリッジし、単体・一括のハードサブ抽出に対応
+> - 吹き替え：Edge、ローカル IndexTTS 2.0/2.5（声クローン）、SiliconFlow、Gemini、OpenAI 互換 TTS に対応し、複数話者、テキスト読み上げ、音色プリセット、汎用音色デザインをサポート
+> - その他：新しいダウンロードエンジン、字幕スタイル、単一パスの角丸字幕合成を取り込み、字幕処理と UI の安定性を修正
+>
+> 詳細な変更と上流取り込み履歴は [docs/fork-upstream.md](./fork-upstream.md)、薄い CLI アダプタの使い方は [docs/cli.md](./cli.md) を参照してください。
 
 ## 📖 はじめに
 
@@ -19,6 +28,8 @@ Kaka 字幕アシスタント（VideoCaptioner）は操作が簡単で、高性�
 - 🔄 AI字幕のマルチスレッド最適化と翻訳、字幕形式の調整、表現をより慣用的かつプロフェッショナルに。
 - 🎬 バッチビデオ字幕合成をサポートし、処理効率を向上。
 - 📝 直感的な字幕編集と表示インターフェース、リアルタイムプレビューと迅速な編集をサポート。
+- 🔤 ハードサブ OCR 抽出：ローカルの Paddle-OCR ブリッジで映像内に焼き込まれた字幕を抽出。中国語・英語・日本語・韓国語モデル、ハードサブページ右上での Paddle-OCR フォルダー指定、抽出結果の字幕最適化・翻訳への連携、一括ハードサブ抽出に対応。
+- 🎙️ 吹き替え TTS：Edge、ローカル IndexTTS の声クローン、SiliconFlow、Gemini、OpenAI 互換 API に対応。複数話者、テキスト読み上げ、音色プリセット、音色デザインをサポート。
 - 🤖 低モデルトークン消費、基本的なLLMモデルを内蔵し、すぐに使用可能。
 
 ## 📸 インターフェースプレビュー
@@ -36,7 +47,7 @@ Kaka 字幕アシスタント（VideoCaptioner）は操作が簡単で、高性�
 
 バックエンドの計算に基づくと、モデルの最適化と翻訳のコストは¥0.01未満でした（OpenAIの公式価格を使用して計算）。
 
-字幕とビデオ合成の詳細な結果については、[TEDビデオテスト](./docs/test.md)を参照してください。
+字幕とビデオ合成の詳細な結果については、[TEDビデオテスト](./test.md)を参照してください。
 
 
 ## 🚀 クイックスタート
@@ -45,7 +56,7 @@ Kaka 字幕アシスタント（VideoCaptioner）は操作が簡単で、高性�
 
 このソフトウェアは軽量で、パッケージサイズは60MB未満であり、必要な環境がすべて含まれています。ダウンロードして直接実行できます。
 
-1. [リリースページ](https://github.com/WEIFENG2333/VideoCaptioner/releases)から最新バージョンの実行ファイルをダウンロードします。または：[Lanzou Cloud Download](https://wwwm.lanzoue.com/iam1L2n8n3za)
+1. [リリースページ](https://github.com/WEIFENG2333/VideoCaptioner/releases)から上流の実行ファイルをダウンロードします（この個人フォークでは独自のインストーラーを配布していません）。または：[Lanzou Cloud Download](https://wwwm.lanzoue.com/iam1L2n8n3za)
 
 2. インストーラーを開いてインストールします。
 
@@ -71,7 +82,7 @@ brew install python@3.**
 
 2. プロジェクトをクローン
 ```bash
-git clone https://github.com/WEIFENG2333/VideoCaptioner.git
+git clone https://github.com/YU1O/VideoCaptioner.git
 cd VideoCaptioner
 ```
 
@@ -97,7 +108,7 @@ python main.py
 ### 1. プロジェクトをクローン
 
 ```bash
-git clone https://github.com/WEIFENG2333/VideoCaptioner.git
+git clone https://github.com/YU1O/VideoCaptioner.git
 cd VideoCaptioner
 ```
 
@@ -164,7 +175,7 @@ docker run -d \
 | 設定項目 | 説明 |
 |--------|------|
 | 内蔵モデル | ソフトウェアには基本的な大規模言語モデル（`gpt-4o-mini`）が含まれており、設定なしで使用可能です（公共サービスは不安定です）。 |
-| APIサポート | 標準のOpenAI API形式をサポート。 [SiliconCloud](https://cloud.siliconflow.cn/i/HF95kaoz)、[DeepSeek](https://platform.deepseek.com/)、[Ollama](https://ollama.com/blog/openai-compatibility)などと互換性があります。<br>設定方法については、[設定ドキュメント](./docs/llm_config.md)を参照してください。 |
+| APIサポート | 標準のOpenAI API形式をサポート。 [SiliconCloud](https://cloud.siliconflow.cn/i/HF95kaoz)、[DeepSeek](https://platform.deepseek.com/)、[Ollama](https://ollama.com/blog/openai-compatibility)などと互換性があります。<br>設定方法については、[設定ドキュメント](./llm_config.md)を参照してください。 |
 
 推奨モデル：より高品質を求める場合は、`Claude-3.5-sonnet`または`gpt-4o`を選択してください。
 
@@ -214,7 +225,7 @@ URLダウンロード機能を使用する際に以下の状況に遭遇した�
 2. 低解像度のビデオしかダウンロードできない。
 3. ネットワーク状況が悪いときに認証が必要。
 
-- [Cookie設定手順](./docs/get_cookies.md)を参照して、cookie情報を取得し、`cookies.txt`ファイルをソフトウェアのインストールディレクトリの`AppData`ディレクトリに配置して、高品質のビデオを通常通りダウンロードしてください。
+- [Cookie設定手順](./get_cookies.md)を参照して、cookie情報を取得し、`cookies.txt`ファイルをソフトウェアのインストールディレクトリの`AppData`ディレクトリに配置して、高品質のビデオを通常通りダウンロードしてください。
 
 ## 💡 ソフトウェアプロセスの紹介
 

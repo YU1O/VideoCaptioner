@@ -1,13 +1,21 @@
-```markdown
 <div align="center">
   <img src="./images/logo.png" alt="VideoCaptioner Logo" width="100">
   <p>卡卡字幕助手</p>
   <h1>VideoCaptioner</h1>
   <p>一款基於大語言模型(LLM)的視頻字幕處理助手，支持語音識別、字幕斷句、優化、翻譯全流程處理</p>
 
-  簡體中文 / [正體中文](./docs/README_TW.md) / [English](./docs/README_EN.md) / [日本語](./docs/README_JA.md)
+  [简体中文](../README.md) / 正體中文 / [English](./README_EN.md) / [日本語](./README_JA.md)
   
 </div>
+
+> 個人修改版說明：本倉庫基於 WEIFENG2333/VideoCaptioner 的 v1.3.3（df59289）修改，目前已選擇性回遷上游至 v2.0.0（2026-12-30）。主要改動：
+>
+> - 本地 ASR：Qwen3-ASR / MOSS-Transcribe-Diarize 本地橋接與音訊預處理；
+> - 硬字幕：橋接本地 Paddle-OCR PP-OCRv6（另支援韓文 PP-OCRv5），支援單一檔案與批次硬字幕提取；
+> - 配音：支援 Edge、本地 IndexTTS 2.0/2.5（聲音克隆）、SiliconFlow、Gemini、OpenAI 相容 TTS，支援多說話人、文字朗讀、音色預設與通用音色設計；
+> - 其他：回遷新版下載引擎、字幕樣式與單遍圓角字幕合成，並修復多項字幕處理與介面穩定性問題。
+>
+> 詳細改動與上游回遷記錄見 [docs/fork-upstream.md](./fork-upstream.md)，命令列薄適配層用法見 [docs/cli.md](./cli.md)。
 
 ## 📖 項目介紹
 
@@ -20,6 +28,8 @@
 - 🔄 AI 字幕多線程優化與翻譯，調整字幕格式、表達更地道專業
 - 🎬 支持批量視頻字幕合成，提升處理效率
 - 📝 直觀的字幕編輯查看介面，支持即時預覽和快捷編輯
+- 🔤 支援硬字幕 OCR 提取：透過本地 Paddle-OCR 橋接從影片畫面提取燒錄字幕，支援中/英/日文及韓文模型、硬字幕頁右上角自訂 Paddle-OCR 目錄、提取結果送入字幕優化與翻譯、批次硬字幕提取
+- 🎙️ 支援配音 TTS：Edge、本地 IndexTTS 聲音克隆、SiliconFlow、Gemini、OpenAI 相容介面，支援多說話人、文字朗讀、音色預設與音色設計
 - 🤖 消耗模型 Token 少，且內置基礎 LLM 模型，保證開箱即用
 
 ## 📸 介面預覽
@@ -37,7 +47,7 @@
 
 根據後台計算，模型優化和翻譯消耗費用不足 ￥0.01（以 OpenAI 官方價格計算）
 
-具體字幕和視頻合成效果的測試結果圖片，請參考 [TED 視頻測試](./docs/test.md)
+具體字幕和視頻合成效果的測試結果圖片，請參考 [TED 視頻測試](./test.md)
 
 ## 🚀 快速開始
 
@@ -45,7 +55,7 @@
 
 軟體較為輕量，打包大小不足 60M，已集成所有必要環境，下載後可直接運行。
 
-1. 從 [Release](https://github.com/WEIFENG2333/VideoCaptioner/releases) 頁面下載最新版本的可執行程式。或者：[藍奏盤下載](https://wwwm.lanzoue.com/iam1L2n8n3za)
+1. 從 [Release](https://github.com/WEIFENG2333/VideoCaptioner/releases) 頁面下載上游原版可執行程式（本個人分支未單獨發佈安裝包）。或者：[藍奏盤下載](https://wwwm.lanzoue.com/iam1L2n8n3za)
 
 2. 打開安裝包進行安裝
 
@@ -71,7 +81,7 @@ brew install python@3.**
 
 2. 克隆項目
 ```bash
-git clone https://github.com/WEIFENG2333/VideoCaptioner.git
+git clone https://github.com/YU1O/VideoCaptioner.git
 cd VideoCaptioner
 ```
 
@@ -96,7 +106,7 @@ python main.py
 ### 1. 克隆項目
 
 ```bash
-git clone https://github.com/WEIFENG2333/VideoCaptioner.git
+git clone https://github.com/YU1O/VideoCaptioner.git
 cd VideoCaptioner
 ```
 
@@ -163,7 +173,7 @@ docker run -d \
 | 配置項   | 說明 |
 |----------|------|
 | 內置模型 | 軟體內置基礎大語言模型（`gpt-4o-mini`），無需配置即可使用（公益服務不穩定） |
-| API 支持 | 支持標準 OpenAI API 格式。兼容 [SiliconCloud](https://cloud.siliconflow.cn/i/HF95kaoz)、[DeepSeek](https://platform.deepseek.com/) 、 [Ollama](https://ollama.com/blog/openai-compatibility) 等。<br>配置方法請參考[配置文檔](./docs/llm_config.md) |
+| API 支持 | 支持標準 OpenAI API 格式。兼容 [SiliconCloud](https://cloud.siliconflow.cn/i/HF95kaoz)、[DeepSeek](https://platform.deepseek.com/) 、 [Ollama](https://ollama.com/blog/openai-compatibility) 等。<br>配置方法請參考[配置文檔](./llm_config.md) |
 
 推薦模型：追求更高質量可選用 `Claude-3.5-sonnet` 或 `gpt-4o`
 
@@ -212,7 +222,7 @@ Whisper 版本有 WhisperCpp 和 fasterWhisper（推薦）兩種，後者效果�
 2. 只能下載較低解析度的視頻；
 3. 網路條件較差時需要驗證；
 
-- 請參考 [Cookie 配置說明](./docs/get_cookies.md) 獲取 Cookie 資訊，並將 cookies.txt 檔案放置到軟體安裝目錄的 `AppData` 目錄下，即可正常下載高品質視頻。
+- 請參考 [Cookie 配置說明](./get_cookies.md) 獲取 Cookie 資訊，並將 cookies.txt 檔案放置到軟體安裝目錄的 `AppData` 目錄下，即可正常下載高品質視頻。
 
 ## 💡 軟體流程介紹
 
@@ -347,4 +357,3 @@ VideoCaptioner/
   <img src="./images/alipay.jpg" alt="支付寶二維碼" width="30%">
   <img src="./images/wechat.jpg" alt="微信二維碼" width="30%">
 </div>
-```
