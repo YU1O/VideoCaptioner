@@ -365,11 +365,23 @@ class DubbingInterface(QWidget):
         )
 
     def _apply_model_visibility(self) -> None:
-        """IndexTTS 2.5 支持 5 种语言；2.0 只支持中英文，不显示语言下拉。"""
+        """IndexTTS 2.5 可选 5 种语言；2.0 固定中英文，语言下拉显示但不可选。"""
         version = _MODEL_VALUES[max(0, self.modelCombo.currentIndex())]
         is_v25 = version == "2.5"
-        self.langLabel.setVisible(is_v25)
-        self.langCombo.setVisible(is_v25)
+        self.langLabel.setVisible(True)
+        self.langCombo.blockSignals(True)
+        self.langCombo.clear()
+        if is_v25:
+            self.langCombo.addItems(_LANG_LABELS)
+            saved = str(cfg.dubbing_index_tts_lang.value or "auto")
+            index = _LANG_VALUES.index(saved) if saved in _LANG_VALUES else 0
+            self.langCombo.setCurrentIndex(index)
+            self.langCombo.setEnabled(True)
+        else:
+            self.langCombo.addItem("中文 / English")
+            self.langCombo.setCurrentIndex(0)
+            self.langCombo.setEnabled(False)
+        self.langCombo.blockSignals(False)
         common = "首次试听/配音会加载模型（首次可能需要 1～3 分钟）；模型使用 Index-TTS 自己的虚拟环境，不会装入 VideoCaptioner 运行时。"
         if is_v25:
             self.indexHint.setText(
