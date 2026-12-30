@@ -13,7 +13,7 @@
   - `upstream`：`https://github.com/WEIFENG2333/VideoCaptioner.git`（推送地址已设为 `no_push`）
 - 主分支：`local-asr-bridge`
 - 本地基线标签：`local-2026-12-28`（`dc7b46c`）
-- 上游参考版本：`v1.4.1`、`v1.4.2`（已拉取的上游 tag；`upstream/master` 当前为 `95842ec`，2026-05-24）
+- 上游参考版本：`v1.4.1`、`v1.4.2`；上游 `v2.0.0`（2026-12-30）已选择性审查，因架构重写不整体跟踪
 - 注意：本地 fork 历史和上游仓库没有共同 merge-base（上游历史经过重写），不要用 `v1.3.3..v1.4.2` 统计上游提交；按相邻上游发布 tag 对比，或用 `git diff v1.3.3 v1.4.2` 看文件差异。
 
 ## 上游同步游标
@@ -23,10 +23,10 @@
 | 项目 | 值 |
 | --- | --- |
 | 上游基线 | `df59289`（对应上游 `v1.3.3`，2025-03-03；本地 `v1.3.3` 树哈希与之一致） |
-| 已筛选到 | `upstream/master` = `95842ec`（2026-05-24） |
-| 上次筛选日期 | 2026-12-29 |
-| 本地对应提交 | `2840dd7`（`local-asr-bridge`；筛选记录见下文） |
-| 下次筛选命令 | `git -C C:\Projects\VideoCaptioner -c http.proxy=http://127.0.0.1:7897 fetch upstream --tags`，然后 `git -C C:\Projects\VideoCaptioner log --no-merges --reverse --oneline 95842ec..upstream/master` |
+| 已筛选到 | 上游 `v2.0.0`（2026-12-30）；含 `v1.4.2..v2.0.0` 全部 104 个提交，其中上次已覆盖到 `95842ec` |
+| 上次筛选日期 | 2026-12-30 |
+| 本地对应提交 | `d348e0b`（`local-asr-bridge`；本次选择性回迁 2.0 优先项） |
+| 下次筛选命令 | `git -C C:\Projects\VideoCaptioner -c http.proxy=http://127.0.0.1:7897 fetch upstream --tags`，然后 `git -C C:\Projects\VideoCaptioner log --no-merges --reverse --oneline v2.0.0..upstream/master` |
 
 每次筛选完成后，把“已筛选到”更新为新的 `upstream/master` 提交（并记录日期、本地对应提交和本次结论）；如果上游历史再次被重写，则先按新的上游 tag/树核对基线。
 
@@ -59,6 +59,7 @@
 - `ab4e32d` 支持删除字幕行、批量处理拖入文件夹
 - `83e6b7e` 增加视频合成质量选择（CRF 与编码预设）
 - `025bd0b` 回迁主分支第三批（语言自动检测、选中行重译、多音轨、下载与 LLM 日志）
+- `d348e0b` 选择性回迁 2.0 优先项（Bing 翻译、LLM 优化校验、双语布局/圆角长视频、同语种双轨识别）
 
 后续再回迁上游改动前，先确认上游对应版本是否已包含这些改动，避免重复挑选或覆盖本地已有实现。
 
@@ -250,6 +251,17 @@
 - 样式设置页：`app\view\subtitle_style_interface.py` 适配本地 MySettingCard，增加渲染模式切换、圆角背景参数组（字体/字号/背景色含透明度/文字颜色/圆角/内边距/底部边距/行间距/字符间距）、JSON 保存与旧 `.txt` 读取；修改旧 `.txt` 预设时自动迁移保存为 `ass-<name>.json`；预览按模式调用 `render_ass_preview` / `render_preview`；圆角参数同步写入 `rounded_bg_*` 配置。
 - 同步脚本 `scripts\sync-to-installed.ps1` 增加 `resource\subtitle_style` 与 `resource\fonts` 同步，保证安装目录拿到 JSON 预设和字体资源。
 - 新增 `tests\test_subtitle_style.py` 覆盖 JSON/旧 `.txt` 样式加载、样式往返序列化、字体解析、圆角预览生成、布局枚举转 ASS；全量 62 项测试通过，另做短测试视频的 ASS / 圆角背景合成冒烟验证。
+
+### 2026-12-30 选择性回迁 2.0 优先项
+
+上游 `v2.0.0` 是一次架构重写（`videocaptioner/cli|core|ui`、新工作台 UI、配音/OCR/实时字幕等），本地仍基于旧 `app/` 结构，不整体 merge/rebase；本轮只回迁适用于旧结构的优先修复，本地提交 `d348e0b`：
+
+- `0a92771` Bing 免费翻译：本地 `app/core/subtitle_processor/translate.py` 改为抓取 `bing.com/translator` 的 IG/IID/防滥用 key、token，再 POST `ttranslatev3`；支持 `www.bing.com` 失败时回退 `cn.bing.com`，token 过期自动刷新；同时给 Bing/Google/DeepLX 增加空译文不写缓存保护。当前网络对本机请求 `ttranslatev3` 返回 403，属于外部风控/出口限制。
+- `785d7e6` LLM 优化校验：`app/core/subtitle_processor/optimize.py` 改为逐行校验、仅重试未通过行；增加词级新增内容比例上限 `15%`；401/402/403、余额不足、鉴权失败等立即抛出 `LLMFatalError` 中止，不再整批重试。
+- `acf9ea8` 双语行序与圆角长视频：`app/core/bk_asr/asr_data.py` 新增 `resolve_layout_from_file()`，从字幕文件读回双语行且布局为“译文在上”时归一为文件行序；`app/thread/video_synthesis_thread.py` 的样式合成路径使用解析后的布局；`app/core/subtitle/rounded_renderer.py` 批量由 50 改为 150、每批后删除上一批中间文件、ffmpeg 失败时把 stderr 尾部写入异常。
+- `64709ec` 字幕解析：只吸收“同语种原文/校订稿双轨”判断（忽略标点空白后的相似度 ≥0.55），保留本地轻量语言检测和混合块兼容，不替换为上游依赖 `langdetect` 的整套 `srt_parser.py`。
+- `892474b` LLM 翻译语言枚举：本地传给 `OpenAITranslator` 的 `target_language` 已是字符串，不存在 `TargetLanguage.X` 枚举渲染问题，无需移植。
+- 测试与验证：更新 `tests/test_asr_data.py`、`tests/test_llm_agent_loop.py`，新增 `tests/test_translate.py`、`tests/test_rounded_renderer.py`；8 个测试文件全量通过；同步到 `C:\Tools\VideoCaptioner` 后完成安装版路径导入、主窗口启动、真实 ffmpeg 圆角字幕渲染冒烟验证。
 
 ## 选择性回迁上游的工作流
 
