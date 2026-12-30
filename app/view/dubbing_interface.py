@@ -46,10 +46,59 @@ from app.core.utils.platform_utils import open_folder
 from app.thread.dubbing_thread import DubbingThread, TTSVoicePreviewThread
 
 _AUDIO_FILTER = "音频文件 (*.wav *.mp3 *.flac *.m4a *.ogg *.opus)"
+_SUBTITLE_EXTS = {f".{fmt.value}" for fmt in SupportedSubtitleFormats} | {".json"}
+_VIDEO_EXTS = {f".{fmt.value}" for fmt in SupportedVideoFormats}
+_AUDIO_EXTS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".opus"}
 _LANG_VALUES = ["auto", "ZH", "EN", "JA", "ES", "AR"]
 _LANG_LABELS = ["自动判断", "中文", "English", "日本語", "西班牙语", "阿拉伯语"]
 _MODEL_VALUES = ["2.5", "2"]
 _MODEL_LABELS = ["IndexTTS 2.5", "IndexTTS 2.0"]
+
+
+def _dropped_local_files(event) -> list[Path]:
+    """返回拖放事件中的本地文件，忽略目录和无效路径。"""
+    if not event.mimeData().hasUrls():
+        return []
+    files: list[Path] = []
+    for url in event.mimeData().urls():
+        path = url.toLocalFile()
+        if path:
+            file_path = Path(path)
+            if file_path.is_file():
+                files.append(file_path)
+    return files
+
+
+class _FileDropLineEdit(LineEdit):
+    """只接受指定扩展名本地文件的输入框。"""
+
+    def __init__(self, parent=None, suffixes=None, on_drop=None):
+        super().__init__(parent)
+        self._drop_suffixes = set(suffixes or ())
+        self._on_drop = on_drop
+        self.setAcceptDrops(True)
+
+    def _matching_file(self, event) -> str | None:
+        for file_path in _dropped_local_files(event):
+            if file_path.suffix.lower() in self._drop_suffixes:
+                return str(file_path)
+        return None
+
+    def dragEnterEvent(self, event) -> None:
+        if self._matching_file(event):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:
+        path = self._matching_file(event)
+        if not path:
+            event.ignore()
+            return
+        self.setText(path)
+        if self._on_drop is not None:
+            self._on_drop()
+        event.acceptProposedAction()
 
 
 class DubbingInterface(QWidget):
@@ -59,6 +108,7 @@ class DubbingInterface(QWidget):
         super().__init__(parent=parent)
         self.setObjectName("dubbingInterface")
         self.setWindowTitle(self.tr("配音"))
+        self.setAcceptDrops(True)
 
         self._dubbing_thread: DubbingThread | None = None
         self._preview_thread: TTSVoicePreviewThread | None = None
@@ -139,15 +189,15 @@ class DubbingInterface(QWidget):
         layout.setColumnStretch(1, 1)
 
         layout.addWidget(BodyLabel("字幕文件", card), 0, 0)
-        self.subtitleEdit = LineEdit(card)
-        self.subtitleEdit.setPlaceholderText("选择字幕文件（SRT / ASS / VTT / JSON）")
+        self.subtitleEdit = _FileDropLineEdit(card, _SUBTITLE_EXTS)
+        self.subtitleEdit.setPlaceholderText("选择或拖入字幕文件（SRT / ASS / VTT / JSON）")
         layout.addWidget(self.subtitleEdit, 0, 1)
         self.subtitleBtn = PushButton(FIF.FOLDER, "选择字幕", card)
         layout.addWidget(self.subtitleBtn, 0, 2)
 
         layout.addWidget(BodyLabel("视频文件（可选）", card), 1, 0)
-        self.videoEdit = LineEdit(card)
-        self.videoEdit.setPlaceholderText("不选则只生成配音音轨；选择后另生成配音视频")
+        self.videoEdit = _FileDropLineEdit(card, _VIDEO_EXTS)
+        self.videoEdit.setPlaceholderText("可拖入视频；不选则只生成配音音轨，选择后另生成配音视频")
         layout.addWidget(self.videoEdit, 1, 1)
         self.videoBtn = PushButton(FIF.VIDEO, "选择视频", card)
         layout.addWidget(self.videoBtn, 1, 2)
@@ -200,8 +250,10 @@ class DubbingInterface(QWidget):
         index_layout.setColumnStretch(1, 1)
 
         index_layout.addWidget(BodyLabel("参考音频", self.indexPanel), 0, 0)
-        self.refAudioEdit = LineEdit(self.indexPanel)
-        self.refAudioEdit.setPlaceholderText("选择 5～15 秒清晰人声参考音频，用于克隆音色")
+        self.refAudioEdit = _FileDropLineEdit(
+            self.indexPanel, _AUDIO_EXTS, self._on_ref_audio_edited
+        )
+        self.refAudioEdit.setPlaceholderText("选择或拖入 5～15 秒清晰人声参考音频，用于克隆音色")
         index_layout.addWidget(self.refAudioEdit, 0, 1)
         self.refAudioBtn = PushButton(FIF.FOLDER, "选择音频", self.indexPanel)
         index_layout.addWidget(self.refAudioBtn, 0, 2)
@@ -416,6 +468,36 @@ class DubbingInterface(QWidget):
 
     def _update_volume_state(self) -> None:
         self.volumeSpin.setEnabled(self.mixCheck.isChecked())
+
+    # ------------------------------------------------------------------ drag & drop
+    def dragEnterEvent(self, event) -> None:
+        files = _dropped_local_files(event)
+        supported = _SUBTITLE_EXTS | _VIDEO_EXTS | _AUDIO_EXTS
+        if any(path.suffix.lower() in supported for path in files):
+            event.acceptProposedAction()
+        else:
+            event.ignore()
+
+    def dropEvent(self, event) -> None:
+        files = _dropped_local_files(event)
+        got_subtitle = got_video = got_audio = False
+        for path in files:
+            suffix = path.suffix.lower()
+            if suffix in _SUBTITLE_EXTS and not got_subtitle:
+                self.subtitleEdit.setText(str(path))
+                got_subtitle = True
+            elif suffix in _VIDEO_EXTS and not got_video:
+                self.videoEdit.setText(str(path))
+                got_video = True
+            elif suffix in _AUDIO_EXTS and not got_audio:
+                self.refAudioEdit.setText(str(path))
+                got_audio = True
+        if got_audio:
+            self._on_ref_audio_edited()
+        if got_subtitle or got_video or got_audio:
+            event.acceptProposedAction()
+        else:
+            event.ignore()
 
     def _choose_subtitle(self) -> None:
         formats = " ".join(f"*.{fmt.value}" for fmt in SupportedSubtitleFormats)
