@@ -7,8 +7,11 @@
 from __future__ import annotations
 
 import os
+import queue
+import re
 import shutil
 import subprocess
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from pathlib import Path
@@ -205,17 +208,19 @@ def iter_roi_rgb(
         return
     step = max(1, round(fps * interval))
     out_interval = step / fps
-    # 在 ffmpeg 内先裁 ROI 再通过管道输出，避免把整帧 1080p 都传进 Python
+    # 在 ffmpeg 内先裁 ROI 再通过管道输出，避免把整帧 1080p 都传进 Python。
+    # showinfo 输出每帧真实 pts_time（VFR/非整数帧率下不会像 k*step/fps 那样累计漂移）。
     vf = (
         f"select=not(mod(n\\,{step})),"
-        f"format=rgb24,crop={w}:{h}:{x}:{y}"
+        f"format=rgb24,crop={w}:{h}:{x}:{y},showinfo"
     )
     cmd = [
         ffmpeg_executable(),
         "-nostdin",
         "-hide_banner",
+        "-nostats",
         "-loglevel",
-        "error",
+        "info",
         "-noautorotate",
         "-i",
         video_path,
@@ -234,27 +239,82 @@ def iter_roi_rgb(
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
             bufsize=min(frame_bytes, 4 * 1024 * 1024),
             creationflags=_NO_WINDOW,
         )
     except Exception as exc:  # noqa: BLE001
         logger.warning("ROI 抽帧启动失败: %s", exc)
         return
-    assert proc.stdout is not None
+    assert proc.stdout is not None and proc.stderr is not None
+    pts_queue: "queue.Queue[Optional[float]]" = queue.Queue()
+    stderr_tail: list[str] = []
+
+    def _drain_stderr() -> None:
+        assert proc.stderr is not None
+        try:
+            for raw_line in proc.stderr:
+                line = raw_line.decode("utf-8", errors="replace").rstrip("\r\n")
+                if not line:
+                    continue
+                if len(stderr_tail) < 20:
+                    stderr_tail.append(line)
+                elif "Error" in line or "error" in line or "Invalid" in line:
+                    stderr_tail.append(line)
+                    if len(stderr_tail) > 40:
+                        stderr_tail.pop(0)
+                if "pts_time:" in line:
+                    match = re.search(r"pts_time:(-?\d+(?:\.\d+)?)", line)
+                    pts_queue.put(float(match.group(1)) if match else None)
+        except Exception:  # noqa: BLE001
+            pass
+
+    stderr_thread = threading.Thread(
+        target=_drain_stderr, name="hardsub-ffmpeg-stderr", daemon=True
+    )
+    stderr_thread.start()
     k = 0
+    last_t: Optional[float] = None
     try:
         while True:
             raw = _read_exact(proc.stdout, frame_bytes)
             if raw is None:
                 break
+            try:
+                pts = pts_queue.get(timeout=10.0)
+            except queue.Empty:
+                pts = None
+                if k == 0:
+                    detail = "\n".join(stderr_tail[-10:])
+                    logger.warning(
+                        "ffmpeg 未返回帧时间戳%s", f"：{detail}" if detail else ""
+                    )
+            if pts is None:
+                pts = (last_t + out_interval) if last_t is not None else k * out_interval
+            pts = max(0.0, float(pts))
+            if last_t is not None and pts < last_t:
+                # 极少数损坏容器 PTS 回跳时保持单调，避免字幕时间轴倒退
+                pts = last_t
+            last_t = pts
             frame = np.frombuffer(raw, np.uint8).reshape(h, w, 3)
-            yield k * out_interval, frame
+            yield pts, frame
             k += 1
     finally:
         try:
             proc.stdout.close()
-            proc.terminate()
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            if proc.poll() is None:
+                proc.terminate()
             proc.wait(timeout=2)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        stderr_thread.join(timeout=1.0)
+        try:
+            proc.stderr.close()
         except Exception:  # noqa: BLE001
             pass

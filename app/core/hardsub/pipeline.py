@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -304,7 +305,7 @@ def _read_lines(
                 continue
             med_h = float(np.median([ln.height for ln in s])) or 1.0
             core = [ln for ln in s if 0.5 * med_h <= ln.height <= 1.8 * med_h] or s
-            text = " ".join(ln.text.strip() for ln in core)
+            text = _normalize_spacing(" ".join(ln.text.strip() for ln in core))
             score = sum(ln.score for ln in core) / len(core)
             out.append((s[0].cy, text, score, seg_h))
     if font_height and out:
@@ -327,6 +328,22 @@ def _is_blank(gray: np.ndarray, blank_thr: int) -> bool:
 
 def _norm(text: str) -> str:
     return "".join(text.split())
+
+
+_CJK_CLASS = r"\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff"
+_CJK_LETTER_RE = re.compile(rf"([{_CJK_CLASS}])([A-Za-z])")
+_LETTER_CJK_RE = re.compile(rf"([A-Za-z])([{_CJK_CLASS}])")
+
+
+def _normalize_spacing(text: str) -> str:
+    """恢复中英混排边界空格：如 我们he这个项目 → 我们 he 这个项目。
+
+    PP-OCR 在部分字体/描边/低分辨率画面中会吞掉中英文之间的空格；只补
+    汉字与拉丁字母边界，不动数字（避免把“第2集”“2026年”强行拆开）。
+    """
+    text = _CJK_LETTER_RE.sub(r"\1 \2", text)
+    text = _LETTER_CJK_RE.sub(r"\1 \2", text)
+    return text
 
 
 def _similar(a: str, b: str) -> int:

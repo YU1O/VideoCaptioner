@@ -384,3 +384,4 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
 - OCR 引擎没有引入 RapidOCR/ONNX Runtime，而是新增 `app\core\ocr\paddle_bridge.py`，按 JSON-lines 调用本机 `C:\AI\Paddle-OCR\bridge.py` 的 PP-OCRv6（模型不复制、不放进安装目录）；`PADDLE_OCR_HOME` 可覆盖项目目录。
 - 安装版运行时新增依赖 `numpy`（`runtime\python.exe -m pip install numpy`）；Paddle-OCR 的模型与虚拟环境仍留在原项目目录。
 - `extract-hardsub` 默认自动检测字幕区并输出 `{stem}.hardsub.srt`；`--roi` 手动区域时所见即所得，不做居中/字号过滤。
+- 抽帧时间戳改用 ffmpeg `showinfo` 返回的真实 PTS，修复 VFR / 非整数帧率视频长片后半段越跑越早的问题；字幕文本补汉英边界空格；GUI 提取完成后自动保存原视频目录的 `{stem}.hardsub.srt`，编辑后 1 秒防抖回写，关闭前强制落盘，同时仍可继续校对和另存导出。

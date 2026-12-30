@@ -1,3 +1,5 @@
+import shutil
+import subprocess
 import sys
 import tempfile
 import textwrap
@@ -95,6 +97,14 @@ class HardsubPipelineTests(unittest.TestCase):
         ]
         out = P._read_lines(_ScriptedEngine(lines), img, 0.6, center_tolerance=float("inf"))
         self.assertEqual([t for t, _ in out], ["第一行", "second line"])
+
+    def test_spacing_between_cjk_and_latin_is_restored(self):
+        self.assertEqual(
+            P._normalize_spacing("我们he这个项目hello world测试"),
+            "我们 he 这个项目 hello world 测试",
+        )
+        self.assertEqual(P._normalize_spacing("第2集 2026年"), "第2集 2026年")
+        self.assertEqual(P._normalize_spacing("已经 有空格"), "已经 有空格")
 
     def _run_pipeline(self, markers, texts, interval=0.3, **cfg_kw):
         frames = [_marker_frame(m) for m in markers]
@@ -194,6 +204,31 @@ class HardsubRegionTests(unittest.TestCase):
         _x, y, _w, _h = result.roi
         self.assertGreater(y, 1080 * 0.7)
         self.assertGreater(result.font_height, 0)
+
+
+class HardsubFrameTimestampTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("ffmpeg"), "需要 ffmpeg")
+    def test_iter_roi_uses_real_pts_for_vfr(self):
+        from app.core.hardsub.frames import iter_roi_rgb
+
+        with tempfile.TemporaryDirectory() as tmp:
+            video = Path(tmp) / "vfr.mp4"
+            vf = "setpts='if(lt(N,20),N/25/TB,(20/25+(N-20)/5)/TB)'"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+                    "-f", "lavfi", "-i",
+                    "testsrc2=size=320x180:rate=25:duration=1.6",
+                    "-vf", vf, "-fps_mode", "vfr",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(video),
+                ],
+                check=True,
+            )
+            pts = [t for t, _ in iter_roi_rgb(str(video), (10, 100, 300, 70), 0.5)]
+        self.assertAlmostEqual(pts[0], 0.0, places=2)
+        # 后半段是 5fps，真实 PTS 应继续增长到 3.8s 左右；旧的 k*step/fps 会停在 ~1.6s
+        self.assertGreater(pts[-1], 3.0)
+        self.assertTrue(any(2.5 < t < 3.2 for t in pts))
 
 
 class PaddleBridgeTests(unittest.TestCase):

@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Optional
 
-from PyQt5.QtCore import Qt, QRectF, pyqtSignal
+from PyQt5.QtCore import Qt, QRectF, QTimer, pyqtSignal
 from PyQt5.QtGui import QColor, QImage, QPainter, QPen, QPixmap
 from PyQt5.QtWidgets import (
     QAbstractItemView,
@@ -148,8 +148,16 @@ class HardsubInterface(QWidget):
         self._extract_thread: Optional[HardsubExtractThread] = None
         self._updating_roi = False
         self._busy = False
+        self._auto_saved_path: Optional[str] = None
+        self._loading_cues = False
+        self._table_dirty = False
 
         self._build_ui()
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setSingleShot(True)
+        self._autosave_timer.setInterval(1000)
+        self._autosave_timer.timeout.connect(self._on_autosave_timeout)
+        self.table.itemChanged.connect(self._on_table_item_changed)
         self._set_roi_controls_enabled(False)
         self._update_service_label()
 
@@ -271,7 +279,7 @@ class HardsubInterface(QWidget):
         result_head.addWidget(BodyLabel("识别结果（可双击修改文本 / 删除行）", self), 1)
         self.deleteBtn = PushButton(FIF.DELETE, "删除选中行", self)
         self.deleteBtn.clicked.connect(self._delete_selected)
-        self.exportBtn = PushButton(FIF.SAVE, "导出字幕", self)
+        self.exportBtn = PushButton(FIF.SAVE, "另存 / 导出字幕", self)
         self.exportBtn.clicked.connect(self._on_export)
         result_head.addWidget(self.deleteBtn)
         result_head.addWidget(self.exportBtn)
@@ -420,6 +428,11 @@ class HardsubInterface(QWidget):
     def _load_video(self, path: str) -> None:
         if not Path(path).is_file():
             return
+        # 切换视频前先把上一次的结果/修改落盘，避免丢失
+        self._flush_autosave()
+        self._autosave_timer.stop()
+        self._auto_saved_path = None
+        self._table_dirty = False
         self._video_path = str(Path(path).resolve())
         self.fileEdit.setText(self._video_path)
         self.preview.clear()
@@ -562,17 +575,86 @@ class HardsubInterface(QWidget):
             self.statusLabel.setText("正在取消，保留已识别的字幕...")
 
     def _append_cue(self, cue) -> None:
-        row = self.table.rowCount()
-        self.table.insertRow(row)
-        start_item = QTableWidgetItem(_fmt_ts(int(round(cue.start * 1000))))
-        end_item = QTableWidgetItem(_fmt_ts(int(round(cue.end * 1000))))
-        for item in (start_item, end_item):
-            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
-            item.setTextAlignment(Qt.AlignCenter)
-        self.table.setItem(row, 0, start_item)
-        self.table.setItem(row, 1, end_item)
-        self.table.setItem(row, 2, QTableWidgetItem(cue.text))
-        self.table.scrollToBottom()
+        self._loading_cues = True
+        try:
+            row = self.table.rowCount()
+            self.table.insertRow(row)
+            start_item = QTableWidgetItem(_fmt_ts(int(round(cue.start * 1000))))
+            end_item = QTableWidgetItem(_fmt_ts(int(round(cue.end * 1000))))
+            for item in (start_item, end_item):
+                item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+                item.setTextAlignment(Qt.AlignCenter)
+            self.table.setItem(row, 0, start_item)
+            self.table.setItem(row, 1, end_item)
+            self.table.setItem(row, 2, QTableWidgetItem(cue.text))
+            self.table.scrollToBottom()
+        finally:
+            self._loading_cues = False
+
+    def _default_output_path(self) -> Optional[str]:
+        if not self._video_path:
+            return None
+        stem = Path(self._video_path).stem
+        return str(Path(self._video_path).with_name(f"{stem}.hardsub.srt"))
+
+    def _save_table_to(self, path: str) -> int:
+        data = self._collect_data()
+        if not data.has_data():
+            return 0
+        data.save(path)
+        return len(data)
+
+    def _auto_save_default(self, show_info: bool = True) -> bool:
+        """提取完成后自动保存到原视频目录，用户仍可继续编辑或另存导出。"""
+        path = self._default_output_path()
+        if not path:
+            return False
+        try:
+            count = self._save_table_to(path)
+        except Exception as exc:  # noqa: BLE001
+            self._show_error("自动保存失败", f"{path}\n{exc}")
+            return False
+        if count <= 0:
+            return False
+        self._auto_saved_path = path
+        self._table_dirty = False
+        if show_info:
+            InfoBar.success(
+                title="已自动保存",
+                content=f"{count} 条字幕已保存到原视频目录：{path}",
+                position=InfoBarPosition.TOP,
+                duration=3500,
+                parent=self,
+            )
+        return True
+
+    def _on_table_item_changed(self, _item) -> None:
+        if self._loading_cues:
+            return
+        self._table_dirty = True
+        if self._auto_saved_path and not self._busy:
+            self._autosave_timer.start()
+
+    def _on_autosave_timeout(self) -> None:
+        self._flush_autosave()
+
+    def _flush_autosave(self, force: bool = False) -> None:
+        """把当前表格的修改写回已自动保存的文件（用于编辑后防抖保存/关闭前）。"""
+        if self._autosave_timer.isActive():
+            self._autosave_timer.stop()
+        path = self._auto_saved_path
+        if not path or not self._table_dirty or (self._busy and not force):
+            return
+        try:
+            count = self._save_table_to(path)
+        except Exception as exc:  # noqa: BLE001
+            self.statusLabel.setText(f"自动保存修改失败：{exc}")
+            return
+        if count > 0:
+            self._table_dirty = False
+            self.statusLabel.setText(
+                f"已自动保存修改（{count} 条）：{path}。可继续编辑或另存导出。"
+            )
 
     def _on_extract_result(self, data) -> None:
         count = self.table.rowCount()
@@ -580,7 +662,16 @@ class HardsubInterface(QWidget):
             self.exportBtn.setEnabled(True)
             self.deleteBtn.setEnabled(True)
             self.progressBar.setValue(100)
-            self.statusLabel.setText(f"提取完成，共 {count} 条字幕，可校对后导出")
+            saved = self._auto_save_default(show_info=True)
+            if saved:
+                self.statusLabel.setText(
+                    f"提取完成，共 {count} 条字幕，已自动保存到 {self._auto_saved_path}；"
+                    "可继续修改或另存导出。"
+                )
+            else:
+                self.statusLabel.setText(
+                    f"提取完成，共 {count} 条字幕，但自动保存失败；请点击“另存 / 导出字幕”。"
+                )
         else:
             self.exportBtn.setEnabled(False)
             self.deleteBtn.setEnabled(False)
@@ -604,12 +695,20 @@ class HardsubInterface(QWidget):
 
     def _delete_selected(self) -> None:
         rows = sorted({idx.row() for idx in self.table.selectedIndexes()}, reverse=True)
-        for row in rows:
-            self.table.removeRow(row)
+        self._loading_cues = True
+        try:
+            for row in rows:
+                self.table.removeRow(row)
+        finally:
+            self._loading_cues = False
         has_rows = self.table.rowCount() > 0
         self.exportBtn.setEnabled(has_rows)
         self.deleteBtn.setEnabled(has_rows)
         self.progressBar.setValue(100 if has_rows else 0)
+        if rows and has_rows:
+            self._table_dirty = True
+            if self._auto_saved_path:
+                self._autosave_timer.start()
 
     def _collect_data(self) -> ASRData:
         segments: list[ASRDataSeg] = []
@@ -645,7 +744,9 @@ class HardsubInterface(QWidget):
             self._show_error("没有可导出的字幕", "请先提取字幕，或修正空文本/时间")
             return
         stem = Path(self._video_path).stem
-        default_path = str(Path(self._video_path).with_name(f"{stem}.hardsub.srt"))
+        default_path = self._auto_saved_path or str(
+            Path(self._video_path).with_name(f"{stem}.hardsub.srt")
+        )
         path, _ = QFileDialog.getSaveFileName(
             self,
             "导出字幕",
@@ -661,6 +762,7 @@ class HardsubInterface(QWidget):
         except Exception as exc:  # noqa: BLE001
             self._show_error("导出失败", str(exc))
             return
+        self._table_dirty = False
         InfoBar.success(
             title="导出成功",
             content=f"已保存 {len(data)} 条字幕：{path}",
@@ -707,5 +809,12 @@ class HardsubInterface(QWidget):
         for thread in (self._region_thread, self._prepare_thread):
             if thread is not None:
                 thread.wait(2000)
+        # 若已经产生字幕但还没落盘（例如中途关闭），补一次默认保存
+        if self._video_path and self.table.rowCount() > 0:
+            if not self._auto_saved_path:
+                self._auto_save_default(show_info=False)
+            else:
+                self._table_dirty = True
+                self._flush_autosave(force=True)
         self._close_engine()
         super().closeEvent(event)
