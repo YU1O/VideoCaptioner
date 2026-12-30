@@ -449,7 +449,7 @@ class DubbingInterface(QWidget):
         sf_btns.addWidget(self.sfSavePresetBtn)
         grid.addLayout(sf_btns, 4, 3)
 
-        grid.addWidget(BodyLabel("参考文本", self.siliconflowPanel), 5, 0)
+        grid.addWidget(BodyLabel("参考原文", self.siliconflowPanel), 5, 0)
         self.sfCloneTextEdit = LineEdit(self.siliconflowPanel)
         self.sfCloneTextEdit.setPlaceholderText("参考音频中朗读的原文；使用克隆时必填")
         grid.addWidget(self.sfCloneTextEdit, 5, 1, 1, 3)

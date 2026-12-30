@@ -106,7 +106,7 @@ class VoiceCloneManager:
             raise FileNotFoundError(f"参考音频不存在：{audio_path}")
         transcript = (text or "").strip()
         if not transcript:
-            raise ValueError("SiliconFlow 声音克隆需要提供参考音频对应的原文（参考文本）")
+            raise ValueError("SiliconFlow 声音克隆需要提供参考音频对应的原文（参考原文）")
         if not self.api_key:
             raise ValueError("SiliconFlow 需要 API Key")
 
