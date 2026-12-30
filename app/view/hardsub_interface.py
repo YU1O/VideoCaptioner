@@ -12,6 +12,7 @@ from PyQt5.QtWidgets import (
     QAbstractItemView,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -38,6 +39,7 @@ from qfluentwidgets import (
 import numpy as np
 
 from app.common.config import cfg
+from app.common.local_paths import resolve_paddle_ocr_home
 from app.core.bk_asr.asr_data import ASRData, ASRDataSeg
 from app.core.hardsub.config import HardsubConfig, RecognizeMode, mode_interval
 from app.core.hardsub.pipeline import default_bottom_roi
@@ -80,7 +82,7 @@ class _FramePreview(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
-        self.setMinimumHeight(280)
+        self.setMinimumHeight(220)
         self.setStyleSheet("background: #151515; border-radius: 10px;")
         self._pix: Optional[QPixmap] = None
         self._src_size = (0, 0)
@@ -185,11 +187,16 @@ class HardsubInterface(QWidget):
         titles.addWidget(self.titleLabel)
         titles.addWidget(self.subtitleLabel)
         head.addLayout(titles, 1)
-        self.serviceLabel = CaptionLabel("", self)
-        head.addWidget(self.serviceLabel, 0, Qt.AlignRight | Qt.AlignVCenter)
         root.addLayout(head)
 
-        # 文件选择
+        # 顶部左侧：选择视频（与预览区对齐）；右侧：OCR 服务目录（与设置面板对齐）
+        control_grid = QGridLayout()
+        control_grid.setContentsMargins(0, 0, 0, 0)
+        control_grid.setHorizontalSpacing(12)
+        control_grid.setVerticalSpacing(10)
+        control_grid.setColumnStretch(0, 3)
+        control_grid.setColumnStretch(1, 2)
+
         file_row = QHBoxLayout()
         file_row.setSpacing(8)
         self.fileEdit = LineEdit(self)
@@ -199,13 +206,24 @@ class HardsubInterface(QWidget):
         self.pickBtn.clicked.connect(self._on_pick_file)
         file_row.addWidget(self.fileEdit, 1)
         file_row.addWidget(self.pickBtn)
-        root.addLayout(file_row)
+        control_grid.addLayout(file_row, 0, 0)
+
+        ocr_row = QHBoxLayout()
+        ocr_row.setSpacing(6)
+        self.serviceLabel = CaptionLabel("OCR 服务", self)
+        self.ocrDirEdit = LineEdit(self)
+        self.ocrDirEdit.setReadOnly(True)
+        self.ocrDirEdit.setMinimumWidth(130)
+        self.ocrDirEdit.setPlaceholderText("Paddle-OCR 项目目录")
+        self.ocrDirBtn = PushButton(FIF.FOLDER, "选择目录", self)
+        self.ocrDirBtn.clicked.connect(self._on_pick_ocr_dir)
+        ocr_row.addWidget(self.serviceLabel)
+        ocr_row.addWidget(self.ocrDirEdit, 1)
+        ocr_row.addWidget(self.ocrDirBtn)
+        control_grid.addLayout(ocr_row, 0, 1)
 
         # 预览 + 设置
-        body = QHBoxLayout()
-        body.setSpacing(12)
         self.preview = _FramePreview(self)
-        body.addWidget(self.preview, 3)
 
         panel = QFrame(self)
         panel.setObjectName("hardsubPanel")
@@ -213,8 +231,8 @@ class HardsubInterface(QWidget):
             "QFrame#hardsubPanel { background: rgba(255,255,255,0.04); border-radius: 10px; }"
         )
         side = QVBoxLayout(panel)
-        side.setContentsMargins(14, 14, 14, 14)
-        side.setSpacing(8)
+        side.setContentsMargins(12, 10, 12, 10)
+        side.setSpacing(6)
 
         side.addWidget(BodyLabel("识别设置", panel))
         row = QHBoxLayout()
@@ -291,8 +309,9 @@ class HardsubInterface(QWidget):
         action_row.addWidget(self.cancelBtn)
         side.addLayout(action_row)
         side.addStretch(1)
-        body.addWidget(panel, 2)
-        root.addLayout(body, 1)
+        control_grid.addWidget(self.preview, 1, 0)
+        control_grid.addWidget(panel, 1, 1)
+        root.addLayout(control_grid, 0)
 
         # 结果表
         result_head = QHBoxLayout()
@@ -323,7 +342,8 @@ class HardsubInterface(QWidget):
         self.table.setEditTriggers(
             QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
         )
-        self.table.setMinimumHeight(170)
+        self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
+        self.table.setMinimumHeight(260)
         root.addWidget(self.table, 1)
         self.exportBtn.setEnabled(False)
         self.deleteBtn.setEnabled(False)
@@ -385,18 +405,53 @@ class HardsubInterface(QWidget):
         return OCR_LANGUAGES[index]
 
     def _update_service_label(self) -> None:
-        from app.common.local_paths import resolve_paddle_ocr_home
-
         cfg_dir = str(cfg.paddleOcrDir.value or "").strip()
-        home = resolve_paddle_ocr_home(cfg_dir or None)
+        home = str(resolve_paddle_ocr_home(cfg_dir or None))
         problem = paddle_ocr_ready(cfg_dir or None)
-        lang_label = OCR_LANGUAGE_LABELS.get(self._selected_lang(), self._selected_lang())
+        self.ocrDirEdit.setText(home)
+        self.ocrDirEdit.setToolTip(home)
         if problem:
-            self.serviceLabel.setText(f"OCR 服务：{home}（不可用）")
+            self.serviceLabel.setText("OCR 服务（不可用）")
             self.serviceLabel.setToolTip(problem)
         else:
-            self.serviceLabel.setText(f"OCR 服务：{home} · {lang_label}")
+            self.serviceLabel.setText("OCR 服务：")
             self.serviceLabel.setToolTip("")
+
+    def _on_pick_ocr_dir(self) -> None:
+        if self._busy:
+            return
+        cfg_dir = str(cfg.paddleOcrDir.value or "").strip()
+        start_dir = str(resolve_paddle_ocr_home(cfg_dir or None))
+        folder = QFileDialog.getExistingDirectory(
+            self, "选择 Paddle-OCR 项目目录", start_dir
+        )
+        if not folder:
+            return
+        root = Path(folder)
+        python_rel = (
+            Path(".venv/Scripts/python.exe")
+            if os.name == "nt"
+            else Path(".venv/bin/python")
+        )
+        if not (root / "bridge.py").is_file() or not (root / python_rel).is_file():
+            InfoBar.warning(
+                title="目录不可用",
+                content="请选择包含 bridge.py 和 .venv 虚拟环境的 Paddle-OCR 项目目录",
+                duration=4000,
+                parent=self,
+            )
+            return
+        folder = str(root.resolve())
+        if str(cfg.paddleOcrDir.value or "").strip() != folder:
+            cfg.set(cfg.paddleOcrDir, folder)
+        self._close_engine()
+        self._update_service_label()
+        InfoBar.success(
+            title="已更新",
+            content=f"OCR 项目目录：{folder}",
+            duration=2500,
+            parent=self,
+        )
 
     def _on_service_changed(self, _index: int) -> None:
         self._close_engine()
@@ -436,6 +491,7 @@ class HardsubInterface(QWidget):
     def _set_busy(self, busy: bool) -> None:
         self._busy = busy
         self.pickBtn.setEnabled(not busy)
+        self.ocrDirBtn.setEnabled(not busy)
         self.modeCombo.setEnabled(not busy)
         self.deviceCombo.setEnabled(not busy)
         self.langCombo.setEnabled(not busy)

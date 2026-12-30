@@ -105,7 +105,7 @@ cli.py download <url> -o downloads
 cli.py extract-hardsub video.mp4 -o out.srt
 ```
 
-使用本地 `Paddle-OCR` 项目的 `bridge.py`（默认 `C:\AI\Paddle-OCR`，可在设置页“硬字幕提取”或通过 `PADDLE_OCR_HOME` / `--paddle-ocr-dir` 覆盖），不会复制模型。默认自动检测字幕区域，输出 `{视频名}.hardsub.srt`。GUI 默认识别语言为 PP-OCRv6（中/英/日文）；韩文首次选择会自动下载 PP-OCRv5 模型。
+使用本地 `Paddle-OCR` 项目的 `bridge.py`（默认 `C:\AI\Paddle-OCR`，可在硬字幕提取页右上角选择目录，或通过 `PADDLE_OCR_HOME` / `--paddle-ocr-dir` 覆盖），不会复制模型。默认自动检测字幕区域，输出 `{视频名}.hardsub.srt`。GUI 默认识别语言为 PP-OCRv6（中/英/日文）；韩文首次选择会自动下载 PP-OCRv5 模型。
 
 | 选项 | 说明 |
 | --- | --- |

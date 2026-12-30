@@ -35,7 +35,7 @@ OCR_LANGUAGE_LABELS = {
     "chinese_cht": "繁体中文",
     "en": "英文",
     "japan": "日文",
-    "korean": "韩文（首次需下载模型）",
+    "korean": "韩文",
 }
 _NO_WINDOW_FLAGS = (
     getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
