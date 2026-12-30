@@ -106,6 +106,38 @@ def change_tempo(input_path: str, output_path: str, factor: float) -> None:
     )
 
 
+def trim_audio_tail(
+    input_path: str,
+    output_path: str,
+    duration_ms: int,
+    *,
+    fade_ms: float = 30.0,
+) -> None:
+    """截断到指定时长，并在尾部做淡出，避免下一句开始时叠音。"""
+    duration_s = max(0.001, int(duration_ms) / 1000.0)
+    fade_s = min(max(0.0, float(fade_ms) / 1000.0), duration_s)
+    filters = [f"atrim=end={duration_s:.6f}", "asetpts=PTS-STARTPTS"]
+    if fade_s > 0.001:
+        filters.append(
+            f"afade=t=out:st={duration_s - fade_s:.6f}:d={fade_s:.6f}"
+        )
+    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+    _run_ffmpeg(
+        [
+            "ffmpeg",
+            "-y",
+            "-v",
+            "error",
+            "-i",
+            str(input_path),
+            "-filter:a",
+            ",".join(filters),
+            "-vn",
+            str(output_path),
+        ]
+    )
+
+
 def _soft_limit(
     samples: np.ndarray, ceiling_dbfs: float = _PEAK_CEILING_DBFS
 ) -> np.ndarray:

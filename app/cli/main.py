@@ -1070,7 +1070,7 @@ def _add_dub_options(parser):
     parser.add_argument(
         "--max-speed",
         type=float,
-        help="超时贴合的最大加速倍率（默认 1.35；所需倍率超过时保持原速）",
+        help="超时贴合的最大加速倍率（默认 1.4；仍超出时会淡出截断并提示，避免叠音）",
     )
     mix_group = parser.add_mutually_exclusive_group()
     mix_group.add_argument(

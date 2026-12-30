@@ -185,7 +185,7 @@ class DubbingCoreTests(unittest.TestCase):
             self.assertEqual(progress[-1][0], 100)
             self.assertTrue((root / "work" / "dubbing_report.json").is_file())
 
-    def test_timing_fit_speeds_up_only_slight_overrun(self):
+    def test_timing_fit_keeps_short_and_caps_overrun_speed(self):
         from app.core.dubbing.pipeline import DubbingPipeline
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -193,7 +193,7 @@ class DubbingCoreTests(unittest.TestCase):
             raw = write_tone(root / "raw.wav", 440, 1000)
             config = DubbingConfig(
                 fit_mode="tempo",
-                max_speed=1.35,
+                max_speed=1.4,
                 target_padding_ms=80,
             )
             pipeline = object.__new__(DubbingPipeline)
@@ -217,16 +217,19 @@ class DubbingCoreTests(unittest.TestCase):
             self.assertNotEqual(fitted, str(raw))
             self.assertAlmostEqual(slight.speed_factor, 1000 / 920, places=3)
 
-            # 原始 1600ms 需要约 1.74 倍，超过上限：保持原速，不硬压
+            # 原始 1600ms 需要约 1.74 倍，超过上限时封顶 1.4 倍
+            long_raw = write_tone(root / "long_raw.wav", 440, 1600)
             too_long = DubbingSegment(
                 3, 0, 1000, "太长",
-                synthesized_path=str(raw),
+                synthesized_path=str(long_raw),
                 synthesized_duration_ms=1600,
             )
-            self.assertEqual(pipeline._fit_segment(too_long, root), str(raw))
-            self.assertEqual(too_long.speed_factor, 1.0)
+            capped = pipeline._fit_segment(too_long, root)
+            self.assertNotEqual(capped, str(long_raw))
+            self.assertAlmostEqual(too_long.speed_factor, 1.4, places=3)
+            self.assertGreaterEqual(get_audio_duration_ms(capped), 1050)
 
-    def test_pipeline_warns_on_large_overrun_without_extreme_speedup(self):
+    def test_pipeline_warns_on_large_overrun_with_capped_speedup(self):
         from app.core.dubbing.pipeline import DubbingPipeline
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -253,9 +256,79 @@ class DubbingCoreTests(unittest.TestCase):
                     str(root / "out.wav"),
                     work_dir=str(root / "work"),
                 )
-            self.assertEqual(result.segments[0].speed_factor, 1.0)
-            self.assertGreaterEqual(result.segments[0].fitted_duration_ms, 1500)
+            self.assertAlmostEqual(result.segments[0].speed_factor, 1.4, places=3)
+            self.assertGreaterEqual(result.segments[0].fitted_duration_ms, 1050)
             self.assertTrue(any("超出目标时长" in w for w in result.warnings))
+
+    def test_pipeline_merges_overlapping_duplicate_lines_once(self):
+        from app.core.dubbing.pipeline import DubbingPipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            srt = root / "in.srt"
+            srt.write_text(
+                "1\n00:00:00,000 --> 00:00:00,300\nありがとうございます\n\n"
+                "2\n00:00:00,300 --> 00:00:01,000\nありがとうございます\n",
+                encoding="utf-8",
+            )
+            fake = FakeSynth(duration_ms=600)
+            config = DubbingConfig(
+                provider="edge",
+                voice="zh-CN-XiaoxiaoNeural",
+                use_cache=False,
+                fit_mode="tempo",
+                tts_workers=1,
+            )
+            with patch(
+                "app.core.dubbing.pipeline.create_speech_synthesizer",
+                return_value=fake,
+            ):
+                result = DubbingPipeline(config).run(
+                    str(srt),
+                    str(root / "out.wav"),
+                    work_dir=str(root / "work"),
+                )
+            # 第一句单独播放会压到第二句，合并为一次覆盖整个 0–1000ms
+            self.assertEqual(len(result.segments), 1)
+            self.assertGreaterEqual(len(fake.calls), 2)
+            merged = result.segments[0]
+            self.assertEqual(merged.end_ms, 1000)
+            self.assertEqual(merged.speed_factor, 1.0)
+            self.assertGreaterEqual(merged.fitted_duration_ms, 580)
+
+    def test_pipeline_trims_overlap_with_next_line_with_fade(self):
+        from app.core.dubbing.pipeline import DubbingPipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            srt = root / "in.srt"
+            srt.write_text(
+                "1\n00:00:00,000 --> 00:00:00,500\n第一句\n\n"
+                "2\n00:00:00,500 --> 00:00:02,000\n第二句\n",
+                encoding="utf-8",
+            )
+            fake = FakeSynth(duration_ms=1000)
+            config = DubbingConfig(
+                provider="edge",
+                voice="zh-CN-XiaoxiaoNeural",
+                use_cache=False,
+                fit_mode="tempo",
+                tts_workers=1,
+            )
+            with patch(
+                "app.core.dubbing.pipeline.create_speech_synthesizer",
+                return_value=fake,
+            ):
+                result = DubbingPipeline(config).run(
+                    str(srt),
+                    str(root / "out.wav"),
+                    work_dir=str(root / "work"),
+                )
+            first = result.segments[0]
+            # 0.5s 字幕放不下 1s 原始音频：加速到 1.4 倍后仍超时，截断到下一句开始前
+            self.assertAlmostEqual(first.speed_factor, 1.4, places=3)
+            self.assertLessEqual(first.fitted_duration_ms, 520)
+            self.assertTrue(any("淡出截断" in w for w in result.warnings))
 
     def test_mux_video_with_dubbed_audio(self):
         with tempfile.TemporaryDirectory() as tmp:

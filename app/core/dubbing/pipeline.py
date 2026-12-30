@@ -17,6 +17,7 @@ from .audio import (
     create_timeline_audio,
     get_audio_duration_ms,
     mux_dubbed_audio,
+    trim_audio_tail,
 )
 from .models import DubbingConfig, DubbingResult, DubbingSegment, SpeakerProfile
 from .rewriter import rewrite_segments_if_needed
@@ -105,6 +106,8 @@ class DubbingPipeline:
                 cb(progress, f"正在合成 {completed}/{total}")
 
         segments = [seg for seg in ordered if seg is not None]
+        segments = self._merge_overlapping_duplicates(segments, work)
+        self._trim_overlapping_tails(segments, work, warnings)
         timeline_items: list[tuple[str, int]] = []
         for segment in segments:
             timeline_items.append((segment.fitted_path, segment.start_ms))
@@ -178,6 +181,73 @@ class DubbingPipeline:
         if profile.style_prompt:
             segment.style_prompt = profile.style_prompt
 
+    @staticmethod
+    def _same_duplicate_cue(
+        previous: DubbingSegment, current: DubbingSegment
+    ) -> bool:
+        previous_text = "".join(previous.text_for_tts.split())
+        current_text = "".join(current.text_for_tts.split())
+        if not previous_text or previous_text != current_text:
+            return False
+        return (
+            previous.speaker == current.speaker
+            and previous.voice == current.voice
+            and previous.style_prompt == current.style_prompt
+            and previous.clone_audio_path == current.clone_audio_path
+            and previous.clone_audio_text == current.clone_audio_text
+        )
+
+    def _merge_overlapping_duplicates(
+        self, segments: list[DubbingSegment], work_dir: Path
+    ) -> list[DubbingSegment]:
+        """相邻重复台词若会叠在一起，合并覆盖它们的整个时间段后只读一次。"""
+        merged: list[DubbingSegment] = []
+        for segment in segments:
+            if merged:
+                previous = merged[-1]
+                overlaps = (
+                    previous.start_ms + previous.fitted_duration_ms
+                    > segment.start_ms
+                )
+                if overlaps and self._same_duplicate_cue(previous, segment):
+                    previous.end_ms = max(previous.end_ms, segment.end_ms)
+                    previous.fitted_path = self._fit_segment(previous, work_dir)
+                    previous.fitted_duration_ms = get_audio_duration_ms(
+                        previous.fitted_path
+                    )
+                    continue
+            merged.append(segment)
+        return merged
+
+    def _trim_overlapping_tails(
+        self,
+        segments: list[DubbingSegment],
+        work_dir: Path,
+        warnings: list[str],
+    ) -> None:
+        """拼装前截断仍会压到下一句的尾巴，并淡出，确保同一时间只有一路配音。"""
+        for position in range(len(segments) - 1):
+            segment = segments[position]
+            next_segment = segments[position + 1]
+            limit_ms = next_segment.start_ms - segment.start_ms
+            if limit_ms <= 0 or segment.fitted_duration_ms <= limit_ms:
+                continue
+            trim_ms = max(1, int(limit_ms))
+            out_path = work_dir / f"{segment.index:04d}_trim.wav"
+            fade_ms = min(30.0, max(5.0, trim_ms / 4.0))
+            trim_audio_tail(
+                segment.fitted_path,
+                str(out_path),
+                trim_ms,
+                fade_ms=fade_ms,
+            )
+            cut_ms = max(0, segment.fitted_duration_ms - trim_ms)
+            segment.fitted_path = str(out_path)
+            segment.fitted_duration_ms = get_audio_duration_ms(str(out_path))
+            warning = f"第 {segment.index} 句为避免叠音，已淡出截断约 {cut_ms} ms"
+            segment.warning = warning
+            warnings.append(warning)
+
     def _fit_segment(self, segment: DubbingSegment, work_dir: Path) -> str:
         source = segment.synthesized_path
         if self.config.fit_mode == "none" or not segment.target_duration_ms:
@@ -188,13 +258,14 @@ class DubbingPipeline:
             segment.speed_factor = 1.0
             return source
         factor = synth_ms / target_ms
-        if factor > self.config.max_speed:
-            # 超出太多时不强行压到夸张的倍率，保持自然语速并在时间轴检查中提示。
+        # 超时只做有限加速；仍超出部分在拼装前通过合并重复句/淡出截断避免叠音。
+        applied = min(factor, self.config.max_speed)
+        if applied <= 1.0005:
             segment.speed_factor = 1.0
             return source
-        segment.speed_factor = factor
+        segment.speed_factor = applied
         out_path = work_dir / f"{segment.index:04d}_fit.wav"
-        change_tempo(source, str(out_path), factor)
+        change_tempo(source, str(out_path), applied)
         return str(out_path)
 
     def _raw_segment_path(self, segment: DubbingSegment, work: Path) -> Path:

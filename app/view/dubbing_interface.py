@@ -313,7 +313,7 @@ class DubbingInterface(QWidget):
 
         self.fitCheck = CheckBox("超时自动适度加速", card)
         self.fitCheck.setToolTip(
-            "短句保持自然语速；仅在超过字幕时间时小幅加速（最高约 1.35 倍），超出过多则保持原速并提示"
+            "短句保持自然语速；仅在超过字幕时间时小幅加速（最高约 1.4 倍），并避免压到下一句造成叠音"
         )
         layout.addWidget(self.fitCheck, 0, 0)
 
@@ -717,7 +717,7 @@ class DubbingInterface(QWidget):
         if result and result.video_path:
             content = "配音音轨和配音视频已生成"
         if result and result.warnings:
-            content += f"（{len(result.warnings)} 句超出目标时长）"
+            content += f"（{len(result.warnings)} 条时长处理提示）"
         InfoBar.success(
             title="配音完成",
             content=content,

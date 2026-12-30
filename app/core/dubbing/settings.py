@@ -126,7 +126,7 @@ def build_dubbing_config(
         voice=chosen_voice,
         use_cache=True,
         fit_mode="tempo" if fit_timing else "none",
-        max_speed=1.35,
+        max_speed=1.4,
         stretch_to_fit=False,
         min_speed=1.0,
         rewrite_too_long=rewrite_too_long,
