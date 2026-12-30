@@ -74,6 +74,13 @@ class RoundedRendererSinglePassTest(unittest.TestCase):
     def _run_and_capture(self, segments, duration):
         data = ASRData(segments)
         captured = {}
+        saved_names = []
+        original_save = Image.Image.save
+
+        def tracking_save(self_img, fp, format=None, **params):
+            if isinstance(fp, (str, Path)):
+                saved_names.append(Path(fp).name)
+            return original_save(self_img, fp, format=format, **params)
 
         def fake_render(primary, secondary, width, height, style):
             return _draw_band(width, height, height - 80, height - 21)
@@ -98,6 +105,7 @@ class RoundedRendererSinglePassTest(unittest.TestCase):
                     "files": files,
                     "existing_files": sorted(p.name for p in temp_path.iterdir()),
                     "full_pngs": list(temp_path.glob("full_*.png")),
+                    "saved_names": list(saved_names),
                 }
             )
             Path(cmd[-1]).write_bytes(b"video")
@@ -116,6 +124,7 @@ class RoundedRendererSinglePassTest(unittest.TestCase):
                     "app.core.subtitle.rounded_renderer.render_subtitle_image",
                     side_effect=fake_render,
                 ),
+                patch.object(Image.Image, "save", tracking_save),
                 patch(
                     "app.core.subtitle.rounded_renderer._run_ffmpeg_overlay",
                     side_effect=fake_overlay,
@@ -151,8 +160,13 @@ class RoundedRendererSinglePassTest(unittest.TestCase):
         self.assertEqual(cmd[cmd.index("-t") + 1], "200.000000")
         self.assertIn("+faststart", cmd)
 
-        # 每条字幕被裁剪到共同垂直带 [640, 700)，全帧 PNG 已删除
+        # 每条字幕直接生成共同垂直带 [640, 700) 的裁剪图，全程不写全帧 PNG
         self.assertEqual(captured["full_pngs"], [])
+        self.assertFalse(
+            any(name.startswith("full_") for name in captured["saved_names"])
+        )
+        self.assertIn("sub_000000.png", captured["saved_names"])
+        self.assertIn("blank.png", captured["saved_names"])
         self.assertEqual(captured["files"]["blank.png"], (1280, 60))
         self.assertEqual(captured["files"]["sub_000000.png"], (1280, 60))
         self.assertEqual(captured["files"]["sub_000150.png"], (1280, 60))

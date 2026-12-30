@@ -469,39 +469,42 @@ def render_rounded_video(
     with tempfile.TemporaryDirectory(prefix="rounded_subtitle_") as temp_dir:
         temp_path = Path(temp_dir)
 
-        # 步骤1: 渲染每条字幕并收集紧致字幕垂直带（进度 0-30%）。
-        # 全分辨率帧先以压缩 PNG 落到临时目录，避免长字幕列表把所有 RGBA
-        # 画布同时留在内存里；确定共同垂直带后再裁剪并删除全帧文件。
+        # 步骤1: 先测量所有字幕共用的紧致垂直带，再直接生成裁剪后的透明 PNG
+        # （进度 0-30%）。第一遍只渲染到内存取包围盒、不落盘，避免长字幕
+        # 列表产生大量全分辨率 PNG 的写盘/回读；第二遍直接按共同字幕带裁剪保存。
         total_segs = len(asr_data.segments)
         logger.debug("Generating %d subtitle PNGs (layout: %s)", total_segs, layout.value)
-        full_paths: dict[int, Path] = {}
         raw_intervals: list[tuple[float, float, int]] = []
         min_top = height
         max_bot = 0
 
-        for i, seg in enumerate(asr_data.segments):
+        def _segment_texts(seg) -> tuple[str, str]:
             if layout == SubtitleLayoutEnum.ONLY_ORIGINAL:
-                primary, secondary = seg.text, ""
-            elif layout == SubtitleLayoutEnum.ONLY_TRANSLATE:
-                primary, secondary = seg.translated_text or "", ""
-            elif layout == SubtitleLayoutEnum.ORIGINAL_ON_TOP:
-                primary, secondary = seg.text, seg.translated_text or ""
-            else:  # TRANSLATE_ON_TOP
-                primary, secondary = seg.translated_text or "", seg.text
+                return seg.text, ""
+            if layout == SubtitleLayoutEnum.ONLY_TRANSLATE:
+                return seg.translated_text or "", ""
+            if layout == SubtitleLayoutEnum.ORIGINAL_ON_TOP:
+                return seg.text, seg.translated_text or ""
+            return seg.translated_text or "", seg.text
 
-            img = render_subtitle_image(primary, secondary, width, height, style)
-            bbox = img.getbbox()
+        def _render_in_memory(seg) -> Image.Image:
+            primary, secondary = _segment_texts(seg)
+            return render_subtitle_image(primary, secondary, width, height, style)
+
+        for i, seg in enumerate(asr_data.segments):
+            img = _render_in_memory(seg)
+            try:
+                bbox = img.getbbox()
+            finally:
+                img.close()
             if bbox:
                 min_top = min(min_top, bbox[1])
                 max_bot = max(max_bot, bbox[3])
-            full_path = temp_path / f"full_{i:06d}.png"
-            img.save(full_path, "PNG", compress_level=1)
-            full_paths[i] = full_path
             raw_intervals.append((seg.start_time / 1000.0, seg.end_time / 1000.0, i))
 
             if progress_callback:
-                progress = int((i + 1) / total_segs * 30)
-                progress_callback(progress, f"生成字幕图片 {i + 1}/{total_segs}")
+                progress = int(i / total_segs * 15)
+                progress_callback(progress, f"测量字幕范围 {i + 1}/{total_segs}")
 
         # 对齐到偶数像素，避免 yuv420p 色度抽样在 overlay 边界出现错位
         if max_bot > min_top:
@@ -515,19 +518,29 @@ def render_rounded_video(
         band_h = band_bot - band_top
 
         blank_path = temp_path / "blank.png"
-        Image.new("RGBA", (width, band_h), (0, 0, 0, 0)).save(
-            blank_path, "PNG", compress_level=1
-        )
+        blank = Image.new("RGBA", (width, band_h), (0, 0, 0, 0))
+        try:
+            blank.save(blank_path, "PNG", compress_level=1)
+        finally:
+            blank.close()
 
         cropped_paths: dict[int, Path] = {}
-        for idx, full_path in full_paths.items():
-            png_path = temp_path / f"sub_{idx:06d}.png"
-            with Image.open(full_path) as full:
-                full.crop((0, band_top, width, band_bot)).save(
-                    png_path, "PNG", compress_level=1
-                )
-            full_path.unlink(missing_ok=True)
-            cropped_paths[idx] = png_path
+        for i, seg in enumerate(asr_data.segments):
+            img = _render_in_memory(seg)
+            try:
+                cropped = img.crop((0, band_top, width, band_bot))
+            finally:
+                img.close()
+            png_path = temp_path / f"sub_{i:06d}.png"
+            try:
+                cropped.save(png_path, "PNG", compress_level=1)
+            finally:
+                cropped.close()
+            cropped_paths[i] = png_path
+
+            if progress_callback:
+                progress = 15 + int((i + 1) / total_segs * 15)
+                progress_callback(progress, f"生成字幕图片 {i + 1}/{total_segs}")
 
         has_known_duration = video_duration > 0
         if has_known_duration:
