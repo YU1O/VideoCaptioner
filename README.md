@@ -8,7 +8,14 @@
   
 </div>
 
-> 个人修改版说明：本仓库基于 WEIFENG2333/VideoCaptioner 的 v1.3.3（df59289）修改，当前选择性回迁上游至 v2.0.0（2026-12-30）；主要改动为 Qwen3-ASR / MOSS-Transcribe-Diarize 本地桥接、音频预处理支持、硬字幕 OCR 提取（桥接本地 Paddle-OCR PP-OCRv6），并按需回迁上游修复。命令行薄适配层用法见 [docs/cli.md](./docs/cli.md)。
+> 个人修改版说明：本仓库基于 WEIFENG2333/VideoCaptioner 的 v1.3.3（df59289）修改，当前选择性回迁上游至 v2.0.0（2026-12-30）。主要改动：
+>
+> - 本地 ASR：Qwen3-ASR / MOSS-Transcribe-Diarize 本地桥接与音频预处理；
+> - 硬字幕：桥接本地 Paddle-OCR PP-OCRv6（另支持韩文 PP-OCRv5），支持单文件与批量硬字幕提取；
+> - 配音：支持 Edge、本地 IndexTTS 2.0/2.5（声音克隆）、SiliconFlow、Gemini、OpenAI 兼容 TTS，支持多说话人、文本朗读、音色预设与通用音色设计；
+> - 其他：回迁新版下载引擎、字幕样式与单遍圆角字幕合成，并修复多项字幕处理与界面稳定性问题。
+>
+> 详细改动与上游回迁记录见 [docs/fork-upstream.md](./docs/fork-upstream.md)，命令行薄适配层用法见 [docs/cli.md](./docs/cli.md)。
 
 ## 📖 项目介绍
 
@@ -22,6 +29,7 @@
 - 🎬 支持批量视频字幕合成，提升处理效率
 - 📝 直观的字幕编辑查看界面，支持实时预览和快捷编辑
 - 🔤 支持硬字幕 OCR 提取：通过本地 Paddle-OCR 桥接从视频画面提取烧录字幕，支持中/英/日文及韩文模型、硬字幕页右上角自定义 Paddle-OCR 目录、提取结果送入字幕优化与翻译、批量硬字幕提取
+- 🎙️ 支持配音 TTS：Edge、本地 IndexTTS 声音克隆、SiliconFlow、Gemini、OpenAI 兼容接口，支持多说话人、文本朗读、音色预设与音色设计
 - 🤖 消耗模型 Token 少，且内置基础 LLM 模型，保证开箱即用
 
 ## 📸 界面预览
@@ -49,7 +57,7 @@
 
 软件较为轻量，打包大小不足 60M,已集成所有必要环境，下载后可直接运行。
 
-1. 从 [Release](https://github.com/WEIFENG2333/VideoCaptioner/releases) 页面下载最新版本的可执行程序。或者：[蓝奏盘下载](https://wwwm.lanzoue.com/ii14G2pdsbej)
+1. 从 [Release](https://github.com/WEIFENG2333/VideoCaptioner/releases) 页面下载原版可执行程序（本个人分支未单独发布安装包）。或者：[蓝奏盘下载](https://wwwm.lanzoue.com/ii14G2pdsbej)
 
 2. 打开安装包进行安装
 
@@ -80,7 +88,7 @@ brew install python@3.**
 
 2. 克隆项目
 ```bash
-git clone https://github.com/WEIFENG2333/VideoCaptioner.git
+git clone https://github.com/YU1O/VideoCaptioner.git
 cd VideoCaptioner
 ```
 
@@ -105,7 +113,7 @@ python main.py
 ### 1. 克隆项目
 
 ```bash
-git clone https://github.com/WEIFENG2333/VideoCaptioner.git
+git clone https://github.com/YU1O/VideoCaptioner.git
 cd VideoCaptioner
 
 ```

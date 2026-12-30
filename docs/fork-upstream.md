@@ -305,7 +305,7 @@
 
 - `2a2f8fe` 圆角字幕单遍合成（适配本地 `app/` 结构，保留 `reference_height` 参数和竖屏短边缩放）：
   - `app/core/subtitle/rounded_renderer.py` 移除 `BATCH_SIZE = 150` 的多批链式重编码：每条字幕先渲染透明 PNG 并记录 bbox，取共同字幕垂直带（偶数像素对齐）裁剪后，用 FFmpeg `concat` demuxer 生成按时间轴连续排列的透明叠层流，通过单个 `overlay=0:{band_top}:eof_action=pass:shortest=0` 滤镜一次编码完成。空档插入透明帧，重叠字幕按激活集合预合成并缓存；输出 `libx264`/`yuv420p`、音轨 `copy`，mp4/mov/m4v 追加 `faststart`。
-  - 本地额外优化：全帧 PNG 先写入临时目录再裁剪并立即删除，避免长字幕列表把所有 RGBA 画布同时留在内存；探测不到视频时长时不传 `-t`，用字幕末尾后 1 秒作为时间轴上界，避免输出截断或字幕丢失。
+  - 本地额外优化：全帧 PNG 先写入临时目录再裁剪并立即删除，避免长字幕列表把所有 RGBA 画布同时留在内存；探测不到视频时长时不传 `-t`，用字幕末尾后 1 秒作为时间轴上界，避免输出截断或字幕丢失。（该全帧落盘方案已在 2026-12-31 改为两遍内存渲染直接裁剪，见下文）
   - 抽出 `_run_ffmpeg_overlay()`：逐行读取 stderr 解析 `time=` 并回调 30%→99%→100%，失败时异常带 FFmpeg 退出码与 stderr 尾部，回调异常或中断时终止子进程。
 - `320c1c8` 字幕渲染收尾加固：
   - `app/core/subtitle/ass_renderer.py` 增加 `ffmpeg_supports_ass_filter()` 预检：FFmpeg 不带 libass 的 `ass` 滤镜时，在合成前抛出明确提示（安装带 libass 的完整 FFmpeg，或在字幕样式里切换为圆角背景）；抽出 `_run_ffmpeg_with_progress()` 统一进度解析与失败日志（带返回码和 stderr 尾部，异常终止子进程）；默认预览背景改由 PIL 生成 `default_bg.png`，不再调用 ffmpeg lavfi；路径转义集中到 `_filter_path()`；补充 `errors="replace"` 和 Windows 不弹窗标志；预览缓存键加入 `reference_height`。
@@ -439,4 +439,31 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
 - 配音页引擎下拉新增“OpenAI 兼容 TTS”，面板提供 API Key、接口地址、模型、音色（可编辑下拉，支持预设 `alloy/ash/ballad/coral/echo/fable/nova/onyx/sage/shimmer/verse` 及手输自定义音色）；支持试听、多说话人（每个角色可单独指定音色）、文本朗读与字幕配音，语速作为 `speed` 参数传入接口；风格提示仅对 SiliconFlow / Gemini 生效。
 - 配置新增 `[Dubbing] OpenAiApiKey / OpenAiApiBase / OpenAiModel / OpenAiVoice`；`build_dubbing_config`、`DubbingConfig` 与缓存哈希均纳入 `openai` 提供商；CLI `dub --provider openai` 支持 `--api-base` / `--model` / `--voice` / `--api-key`。
 - 测试与验证：`tests\test_dubbing.py` 新增 5 项（请求体/响应写盘、完整 endpoint/自定义音色/无 Key、克隆拒绝与 401 错误、配置默认值与别名归一、工厂/CLI 选项），全量 221 项通过；离屏验证配音页面板、音色映射、多说话人自定义音色与配置构造；用本机模拟 HTTP 服务跑通 `DubbingPipeline.run_text` 完整链路。
+
+## 2026-12-31 全面检查与优化（配音、硬字幕、下载、字幕渲染）
+
+- 提交：`96c83b4`。
+- 配音 / TTS：
+  - `app\core\dubbing\audio.py`：所有 FFmpeg 子进程加 Windows `CREATE_NO_WINDOW`；WAV 时长直接读文件头；时间轴输出按后缀选择 libmp3lame / flac / aac / libvorbis / libopus 编码，不再把非 MP3 都写成 AAC。
+  - `app\core\dubbing\pipeline.py`：缓存校验与时长探测合并；合成重试复用已有时长；OpenAI 兼容接口的 `response_format` 与输出扩展名对齐（支持 mp3/opus/aac/flac/wav）；缓存哈希加入 IndexTTS 目录；并行合成某句失败时取消未开始任务并等已开始任务收尾，避免临时目录竞争。
+  - `app\core\tts\index_tts.py`：切换模型版本/目录/设备时释放空闲旧桥接进程；关闭时注销 atexit。`openai_tts.py`：HTTP 200 返回 HTML/JSON/XML 等非音频内容时明确报错，不再写成伪音频文件；重试失败保留首次错误信息。`qwen3_tts.py` / `paddle_bridge.py`：关闭流句柄并注销 atexit。
+  - 配音页：多说话人 IndexTTS 参考音频不再写入持久配置，启动时默认清空，并清理旧配置中残留的克隆字段；空参考音频填写参考原文时明确报错并清掉旧默认克隆音频；拖放音频只对 IndexTTS / SiliconFlow 生效；配置文本框绑定抽公共 helper；说话人解析结果按字幕路径/mtime/size 缓存；模型下拉索引越界保护；试听失败清理临时目录。
+  - `app\core\dubbing\subtitle_parser.py`：`12:30 出发` 这类时间/纯数字冒号内容不再误判为说话人；`rewriter.py` 关闭 OpenAI 客户端；`voice_presets.py` 限制预设名称长度。
+- 硬字幕 / 批量：
+  - `BatchTask` 增加 `cancel_requested`；`stop_task(file_path)` 只从队列移除目标任务并标记取消，不再误清空其他等待任务；`stop_all` 标记所有当前任务取消；异步回调在任务取消后不再继续派发下一阶段。
+  - 批量硬字幕取消会立即停止识别，跳过待处理 OCR 批次，且队列中后续没有硬字幕任务时及时释放 OCR 引擎。
+- 下载引擎：
+  - B 站 API 回退取消时不再被当成 CDN 失败继续重试下一线路，取消状态会传回 `MediaDownloader`；Windows 保留文件名修复（`CON.mp4` → `CON_.mp4`）；下载完成但找不到视频文件时明确报错。
+- 更早 2.0 回迁批次：
+  - `font_utils.py` 常见中文字体别名优先匹配，避免首次扫描全部系统字体；TTFont 句柄关闭。
+  - `translate.py` / `optimize.py` 避免重复累加“翻译失败/优化失败”前缀，停止时关闭 OpenAI 客户端 / requests Session 并注销 atexit。
+  - `style_manager.py` / `subtitle_style_interface.py` 校验样式名，拒绝路径分隔符、`..`、非法字符和尾部点/空格。
+  - `ass_renderer.py` 默认背景尺寸不匹配时重画，预览缓存加入背景文件 mtime/size，FFmpeg 预览失败不再返回不存在的路径；`rounded_renderer.py` 输出 WebM 时改用 libvpx-vp9；`log_window.py` 兼容日志轮转/截断并关闭句柄；`video_utils.py` 修复异常路径 `process` 未初始化。
+- 测试与验证：新增时间冒号说话人、预设名长度、硬字幕取消跳过 OCR 批次、B 站取消不重试、批量取消只移除目标任务、SiliconFlow 空参考清理、默认背景尺寸重画、样式名校验等回归测试；全量 225 项测试通过；配音页离屏启动冒烟通过；已同步安装版。
+
+## 2026-12-31 圆角字幕合成去掉全帧 PNG 落盘
+
+- 提交：`26b8d01`。
+- `app\core\subtitle\rounded_renderer.py`：圆角字幕合成改为两遍内存渲染。第一遍只渲染到内存取包围盒，确定所有字幕共用的垂直带（进度 0～15%），不写全帧 PNG；第二遍按该带直接裁剪并保存 `sub_*.png`（进度 15～30%），不再产生 `full_*.png` 全帧落盘、回读和二次编码。空白帧、重叠字幕合成帧、ffconcat 时间轴、overlay 位置和 FFmpeg 编码参数保持不变。
+- 测试与验证：`tests\test_rounded_renderer.py` 增加保存文件名监控，断言全程未保存 `full_*` 文件且 `sub_*.png` 尺寸仍为 1280×60；80 条 1280×720 字幕图片准备阶段实测约 1.35 秒降至 0.61 秒；全量 225 项测试通过；已同步安装版。
 
