@@ -386,7 +386,7 @@ class HardsubInterface(QWidget):
             QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed
         )
         self.table.setVerticalScrollMode(QAbstractItemView.ScrollPerPixel)
-        self.table.setMinimumHeight(560)
+        self.table.setMinimumHeight(760)
         root.addWidget(self.table, 1)
         self.exportBtn.setEnabled(False)
         self.deleteBtn.setEnabled(False)
