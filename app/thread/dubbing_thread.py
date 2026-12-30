@@ -27,15 +27,24 @@ class DubbingThread(QThread):
     def run(self):
         try:
             with tempfile.TemporaryDirectory(prefix="vc-dub-") as work_dir:
-                result = DubbingPipeline(self.task.config).run(
-                    self.task.subtitle_path,
-                    self.task.audio_output_path,
-                    work_dir=work_dir,
-                    video_path=self.task.video_path,
-                    output_video_path=self.task.video_output_path,
-                    text_track=self.task.text_track,
-                    callback=lambda pct, msg: self.progress.emit(int(pct), str(msg)),
-                )
+                pipeline = DubbingPipeline(self.task.config)
+                if self.task.text_content is not None:
+                    result = pipeline.run_text(
+                        self.task.text_content,
+                        self.task.audio_output_path,
+                        work_dir=work_dir,
+                        callback=lambda pct, msg: self.progress.emit(int(pct), str(msg)),
+                    )
+                else:
+                    result = pipeline.run(
+                        self.task.subtitle_path,
+                        self.task.audio_output_path,
+                        work_dir=work_dir,
+                        video_path=self.task.video_path,
+                        output_video_path=self.task.video_output_path,
+                        text_track=self.task.text_track,
+                        callback=lambda pct, msg: self.progress.emit(int(pct), str(msg)),
+                    )
             self.task.result = result
             self.finished.emit(self.task)
         except Exception as exc:  # noqa: BLE001

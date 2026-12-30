@@ -193,6 +193,66 @@ class DubbingCoreTests(unittest.TestCase):
             self.assertEqual(progress[-1][0], 100)
             self.assertTrue((root / "work" / "dubbing_report.json").is_file())
 
+    def test_pipeline_run_text_keeps_whole_text_single_call(self):
+        from app.core.dubbing.pipeline import DubbingPipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            text = "第一段文字，带标点。\n\n第二段文字；\n也不按空行拆开。"
+            fake = FakeSynth(duration_ms=1500)
+            config = DubbingConfig(
+                provider="index_tts",
+                voice="C:/voice.wav",
+                use_cache=False,
+                fit_mode="tempo",
+                speed=1.0,
+                tts_workers=1,
+                mix_original_audio=True,
+            )
+            out = root / "reading.wav"
+            progress = []
+            with patch(
+                "app.core.dubbing.pipeline.create_speech_synthesizer",
+                return_value=fake,
+            ):
+                result = DubbingPipeline(config).run_text(
+                    text,
+                    str(out),
+                    work_dir=str(root / "work"),
+                    callback=lambda p, m: progress.append((p, m)),
+                )
+            self.assertEqual(len(fake.calls), 1)
+            self.assertEqual(fake.calls[0].text, text)
+            self.assertIsNone(result.video_path)
+            self.assertEqual(len(result.segments), 1)
+            self.assertTrue(out.is_file())
+            duration = get_audio_duration_ms(str(out))
+            self.assertGreaterEqual(duration, 1450)
+            self.assertLessEqual(duration, 1600)
+            self.assertEqual(progress[-1][0], 100)
+            self.assertTrue((root / "work" / "dubbing_report.json").is_file())
+
+    def test_pipeline_run_text_rejects_empty_and_normalizes_wav_suffix(self):
+        from app.core.dubbing.pipeline import DubbingPipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake = FakeSynth(duration_ms=500)
+            config = DubbingConfig(provider="edge", use_cache=False, tts_workers=1)
+            with patch(
+                "app.core.dubbing.pipeline.create_speech_synthesizer",
+                return_value=fake,
+            ):
+                pipeline = DubbingPipeline(config)
+                with self.assertRaises(ValueError):
+                    pipeline.run_text("   ", str(root / "a.wav"), work_dir=str(root / "w"))
+                result = pipeline.run_text(
+                    "一整段文本\n继续", str(root / "b.mp3"), work_dir=str(root / "w")
+                )
+            self.assertEqual(result.audio_path, root / "b.wav")
+            self.assertTrue((root / "b.wav").is_file())
+            self.assertFalse((root / "b.mp3").exists())
+
     def test_timing_fit_keeps_short_and_caps_overrun_speed(self):
         from app.core.dubbing.pipeline import DubbingPipeline
 

@@ -162,6 +162,58 @@ class DubbingPipeline:
             report_path=report_path,
         )
 
+    def run_text(
+        self,
+        text: str,
+        output_audio_path: str,
+        *,
+        work_dir: str,
+        callback: Optional[ProgressCallback] = None,
+    ) -> DubbingResult:
+        """纯文本朗读：整段文本原样一次交给引擎，不拆句、不加段间停顿、不处理视频。"""
+        cb = callback or (lambda _progress, _message: None)
+        content = (text or "").strip()
+        if not content:
+            raise ValueError("朗读文本为空")
+        out_audio = Path(output_audio_path)
+        if out_audio.suffix.lower() != ".wav":
+            out_audio = out_audio.with_suffix(".wav")
+        out_audio.parent.mkdir(parents=True, exist_ok=True)
+        work = Path(work_dir)
+        work.mkdir(parents=True, exist_ok=True)
+
+        segment = DubbingSegment(
+            index=1,
+            start_ms=0,
+            end_ms=0,
+            text=content,
+            speaker="default",
+        )
+        self._apply_speakers([segment])
+        if self.config.provider == "index_tts":
+            cb(10, "正在加载 IndexTTS 模型（首次可能需要 1～3 分钟）")
+        else:
+            cb(10, "正在合成朗读音频")
+        segment = self._process_segment(segment, work)
+        cb(88, "正在写入音频文件")
+        create_timeline_audio(
+            [(segment.fitted_path, 0)],
+            str(out_audio),
+            segment.fitted_duration_ms,
+            volume=self.config.dubbed_audio_volume,
+        )
+        report_path = work / "dubbing_report.json"
+        self._write_report(report_path, [segment], [])
+        cb(100, "朗读音频生成完成")
+        return DubbingResult(
+            audio_path=out_audio,
+            video_path=None,
+            segments=[segment],
+            duration_ms=segment.fitted_duration_ms,
+            warnings=[],
+            report_path=report_path,
+        )
+
     def _apply_speakers(self, segments: list[DubbingSegment]) -> None:
         default_profile = self.config.speaker_profiles.get("default")
         for segment in segments:

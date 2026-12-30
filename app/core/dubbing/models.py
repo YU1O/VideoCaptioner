@@ -142,4 +142,5 @@ class DubbingTask:
     video_output_path: Optional[str] = None
     config: DubbingConfig = field(default_factory=DubbingConfig)
     text_track: str = "auto"
+    text_content: Optional[str] = None
     result: Optional[DubbingResult] = None

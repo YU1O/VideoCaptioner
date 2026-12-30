@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import shutil
+from datetime import datetime
 from pathlib import Path
 
-from PyQt5.QtCore import Qt, QUrl
+from PyQt5.QtCore import Qt, QStandardPaths, QUrl
 from PyQt5.QtMultimedia import QMediaContent, QMediaPlayer
 from PyQt5.QtWidgets import (
     QDoubleSpinBox,
@@ -35,7 +36,9 @@ from qfluentwidgets import (
     PrimaryPushButton,
     ProgressBar,
     PushButton,
+    SegmentedWidget,
     SubtitleLabel,
+    TextEdit,
 )
 
 from app.common.config import cfg
@@ -76,6 +79,7 @@ _AUDIO_FILTER = "音频文件 (*.wav *.mp3 *.flac *.m4a *.ogg *.opus)"
 _SUBTITLE_EXTS = {f".{fmt.value}" for fmt in SupportedSubtitleFormats} | {".json"}
 _VIDEO_EXTS = {f".{fmt.value}" for fmt in SupportedVideoFormats}
 _AUDIO_EXTS = {".wav", ".mp3", ".flac", ".m4a", ".ogg", ".opus"}
+_TEXT_EXTS = {".txt"}
 _LANG_VALUES = ["auto", "ZH", "EN", "JA", "ES", "AR"]
 _LANG_LABELS = ["自动判断", "中文", "English", "日本語", "西班牙语", "阿拉伯语"]
 _MODEL_VALUES = ["2.5", "2"]
@@ -93,6 +97,22 @@ _PROVIDER_HINTS = {
     "siliconflow": "云端 CosyVoice2，支持预设音色与参考音频克隆，需要 API Key",
     "gemini": "Google Gemini TTS，支持预置音色与风格提示，不支持克隆",
 }
+
+
+def _read_text_with_fallback(path: Path) -> str:
+    """读取 TXT：优先带 BOM 的 UTF-16 / UTF-8，失败再按 GB18030 解码。"""
+    data = path.read_bytes()
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        try:
+            return data.decode("utf-16")
+        except UnicodeDecodeError:
+            pass
+    for encoding in ("utf-8-sig", "gb18030"):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode("utf-8", errors="replace")
 
 
 def _dropped_local_files(event) -> list[Path]:
@@ -154,6 +174,7 @@ class DubbingInterface(QWidget):
         self._preview_thread: TTSVoicePreviewThread | None = None
         self._last_output_dir: str | None = None
         self._last_preview_path: str | None = None
+        self._input_mode = "subtitle"
         self._player = QMediaPlayer(self)
         self._speaker_rows: list[dict] = []
 
@@ -204,16 +225,40 @@ class DubbingInterface(QWidget):
         root.setContentsMargins(24, 18, 24, 16)
         root.setSpacing(12)
 
+        head_row = QHBoxLayout()
+        head_row.setSpacing(12)
+        titles = QVBoxLayout()
+        titles.setSpacing(3)
         self.titleLabel = SubtitleLabel("配音", self)
         self.subtitleLabel = CaptionLabel(
-            "根据字幕生成配音音轨，可选合入视频",
+            "根据字幕生成配音音轨，可选合入视频；也可以直接粘贴文本朗读",
             self,
         )
         self.subtitleLabel.setWordWrap(True)
-        root.addWidget(self.titleLabel)
-        root.addWidget(self.subtitleLabel)
+        titles.addWidget(self.titleLabel)
+        titles.addWidget(self.subtitleLabel)
+        head_row.addLayout(titles, 1)
 
-        root.addWidget(self._build_files_card())
+        self.modePivot = SegmentedWidget(self)
+        self.modePivot.addItem(
+            routeKey="subtitle_mode",
+            text="字幕配音",
+            onClick=lambda: self._set_input_mode("subtitle"),
+        )
+        self.modePivot.addItem(
+            routeKey="text_mode",
+            text="文本朗读",
+            onClick=lambda: self._set_input_mode("text"),
+        )
+        self.modePivot.setMinimumWidth(200)
+        self.modePivot.setCurrentItem("subtitle_mode")
+        head_row.addWidget(self.modePivot, 0, Qt.AlignVCenter)
+        root.addLayout(head_row)
+
+        self.filesCard = self._build_files_card()
+        self.textCard = self._build_text_card()
+        root.addWidget(self.filesCard)
+        root.addWidget(self.textCard)
         root.addWidget(self._build_voice_card())
         root.addWidget(self._build_speakers_card())
         root.addWidget(self._build_options_card())
@@ -267,6 +312,44 @@ class DubbingInterface(QWidget):
         )
         hint.setWordWrap(True)
         layout.addWidget(hint, 2, 0, 1, 3)
+        return card
+
+    def _build_text_card(self) -> CardWidget:
+        card = CardWidget(self)
+        layout = QGridLayout(card)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setHorizontalSpacing(12)
+        layout.setVerticalSpacing(10)
+        layout.setColumnStretch(1, 1)
+
+        layout.addWidget(BodyLabel("朗读文本", card), 0, 0)
+        layout.addWidget(CaptionLabel("直接粘贴整段文字", card), 0, 1)
+        self.readTxtBtn = PushButton(FIF.FOLDER, "读取 TXT", card)
+        layout.addWidget(self.readTxtBtn, 0, 2, Qt.AlignRight)
+
+        self.textInput = TextEdit(card)
+        self.textInput.setAcceptDrops(False)
+        self.textInput.setMinimumHeight(180)
+        self.textInput.setPlaceholderText(
+            "把要朗读的整段文本粘贴到这里；整段一次交给所选引擎合成，不拆句、不额外加停顿"
+        )
+        layout.addWidget(self.textInput, 1, 0, 1, 3)
+
+        layout.addWidget(BodyLabel("输出音频", card), 2, 0)
+        self.textOutputEdit = LineEdit(card)
+        self.textOutputEdit.setClearButtonEnabled(True)
+        self.textOutputEdit.setPlaceholderText("留空则保存到桌面（自动命名 .wav）")
+        layout.addWidget(self.textOutputEdit, 2, 1)
+        self.textOutputBtn = PushButton(FIF.SAVE, "浏览…", card)
+        layout.addWidget(self.textOutputBtn, 2, 2)
+
+        hint = CaptionLabel(
+            "文本朗读只生成音频，不合入视频；文本原样交给模型处理，不按句或空行自动分段。",
+            card,
+        )
+        hint.setWordWrap(True)
+        layout.addWidget(hint, 3, 0, 1, 3)
+        card.setVisible(False)
         return card
 
     def _build_voice_card(self) -> CardWidget:
@@ -566,16 +649,18 @@ class DubbingInterface(QWidget):
         self.mixCheck.setToolTip("勾选后保留视频原声并与配音混合；不勾选则完全替换原声")
         layout.addWidget(self.mixCheck, 2, 0)
 
-        volume_row = QHBoxLayout()
+        self.volumeWidget = QWidget(content)
+        volume_row = QHBoxLayout(self.volumeWidget)
+        volume_row.setContentsMargins(0, 0, 0, 0)
         volume_row.setSpacing(8)
-        volume_row.addWidget(BodyLabel("原声音量", content))
-        self.volumeSpin = QSpinBox(content)
+        volume_row.addWidget(BodyLabel("原声音量", self.volumeWidget))
+        self.volumeSpin = QSpinBox(self.volumeWidget)
         self.volumeSpin.setRange(0, 100)
         self.volumeSpin.setSuffix("%")
         self.volumeSpin.setFixedWidth(96)
         volume_row.addWidget(self.volumeSpin)
         volume_row.addStretch(1)
-        layout.addLayout(volume_row, 2, 1)
+        layout.addWidget(self.volumeWidget, 2, 1)
 
         self.duckCheck = CheckBox("配音时压低原声（闪避）", content)
         self.duckCheck.setToolTip("保留原声作背景，但检测到配音时自动压低原声音量")
@@ -689,6 +774,8 @@ class DubbingInterface(QWidget):
 
     def _bind_signals(self) -> None:
         self.subtitleBtn.clicked.connect(self._choose_subtitle)
+        self.readTxtBtn.clicked.connect(self._choose_text_file)
+        self.textOutputBtn.clicked.connect(self._browse_text_output)
         self.videoBtn.clicked.connect(self._choose_video)
         self.indexRefCombo.pathChanged.connect(self._on_ref_audio_edited)
         self.indexRefCombo.browseRequested.connect(self._choose_ref_audio)
@@ -829,8 +916,19 @@ class DubbingInterface(QWidget):
         self.siliconflowPanel.setVisible(provider == "siliconflow")
         self.geminiPanel.setVisible(provider == "gemini")
         self.providerHint.setText(_PROVIDER_HINTS.get(provider, ""))
-        self.styleWidget.setVisible(provider in ("siliconflow", "gemini"))
+        self._apply_option_visibility()
         self._refresh_speakers()
+
+    def _apply_option_visibility(self) -> None:
+        """文本朗读隐藏时间轴、混音和改写等只与字幕/视频相关的选项。"""
+        is_subtitle = self._input_mode == "subtitle"
+        self.fitCheck.setVisible(is_subtitle)
+        self.rewriteCheck.setVisible(is_subtitle)
+        self.mixCheck.setVisible(is_subtitle)
+        self.volumeWidget.setVisible(is_subtitle)
+        self.duckCheck.setVisible(is_subtitle)
+        self.styleWidget.setVisible(self._provider() in ("siliconflow", "gemini"))
+        self._update_options_summary()
 
     def _apply_model_visibility(self) -> None:
         """IndexTTS 2.5 可选 5 种语言；2.0 固定中英文，语言下拉显示但不可选。"""
@@ -912,6 +1010,11 @@ class DubbingInterface(QWidget):
 
     def _update_options_summary(self) -> None:
         if not hasattr(self, "optionsCard"):
+            return
+        if self._input_mode == "text":
+            self.optionsCard.set_summary(
+                f"语速 {self.speedSpin.value():.2f}× · 文本朗读"
+            )
             return
         if self.mixCheck.isChecked():
             mode = "原声闪避" if self.duckCheck.isChecked() else "混入原声"
@@ -1101,6 +1204,10 @@ class DubbingInterface(QWidget):
         if not hasattr(self, "speakersRowsLayout"):
             return
         self._clear_speaker_rows()
+        if self._input_mode != "subtitle":
+            self.speakersHint.setText("")
+            self.speakersCard.setVisible(False)
+            return
         subtitle = self.subtitleEdit.text().strip()
         if not subtitle or not Path(subtitle).is_file():
             self.speakersHint.setText("")
@@ -1188,6 +1295,8 @@ class DubbingInterface(QWidget):
             self._save_speaker_profiles()
 
     def _collect_speaker_profiles(self) -> dict[str, SpeakerProfile]:
+        if self._input_mode != "subtitle":
+            return {}
         profiles: dict[str, SpeakerProfile] = {}
         for row in self._speaker_rows:
             name = row["name"]
@@ -1243,7 +1352,9 @@ class DubbingInterface(QWidget):
     # ------------------------------------------------------------------ drag & drop
     def dragEnterEvent(self, event) -> None:
         files = _dropped_local_files(event)
-        supported = _SUBTITLE_EXTS | _VIDEO_EXTS | _AUDIO_EXTS
+        supported = _AUDIO_EXTS | _TEXT_EXTS
+        if self._input_mode == "subtitle":
+            supported |= _SUBTITLE_EXTS | _VIDEO_EXTS
         if any(path.suffix.lower() in supported for path in files):
             event.acceptProposedAction()
         else:
@@ -1251,13 +1362,21 @@ class DubbingInterface(QWidget):
 
     def dropEvent(self, event) -> None:
         files = _dropped_local_files(event)
-        got_subtitle = got_video = got_audio = False
+        got_subtitle = got_video = got_audio = got_text = False
+        text_path: Path | None = None
         for path in files:
             suffix = path.suffix.lower()
-            if suffix in _SUBTITLE_EXTS and not got_subtitle:
+            if suffix in _TEXT_EXTS and not got_text:
+                got_text = True
+                text_path = path
+            elif suffix in _SUBTITLE_EXTS and not got_subtitle:
+                if self._input_mode != "subtitle":
+                    continue
                 self.subtitleEdit.setText(str(path))
                 got_subtitle = True
             elif suffix in _VIDEO_EXTS and not got_video:
+                if self._input_mode != "subtitle":
+                    continue
                 self.videoEdit.setText(str(path))
                 got_video = True
             elif suffix in _AUDIO_EXTS and not got_audio:
@@ -1266,6 +1385,8 @@ class DubbingInterface(QWidget):
                 else:
                     self.indexRefCombo.set_path(str(path), emit=False)
                 got_audio = True
+        if got_text and text_path is not None:
+            self._load_text_file(text_path)
         if got_audio:
             if self._provider() == "siliconflow":
                 self._on_sf_ref_audio_edited()
@@ -1273,7 +1394,7 @@ class DubbingInterface(QWidget):
                 self._on_ref_audio_edited()
         if got_subtitle:
             self._refresh_speakers()
-        if got_subtitle or got_video or got_audio:
+        if got_text or got_subtitle or got_video or got_audio:
             event.acceptProposedAction()
         else:
             event.ignore()
@@ -1281,11 +1402,97 @@ class DubbingInterface(QWidget):
     def _choose_subtitle(self) -> None:
         formats = " ".join(f"*.{fmt.value}" for fmt in SupportedSubtitleFormats)
         path, _ = QFileDialog.getOpenFileName(
-            self, "选择字幕文件", "", f"字幕文件 ({formats})"
+            self,
+            "选择字幕或文本文件",
+            "",
+            f"支持的字幕或文本 ({formats} *.txt);;文本文件 (*.txt);;字幕文件 ({formats})",
+        )
+        if not path:
+            return
+        if Path(path).suffix.lower() in _TEXT_EXTS:
+            self._load_text_file(Path(path))
+            return
+        self.subtitleEdit.setText(path)
+        self._refresh_speakers()
+
+    def _choose_text_file(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "读取文本文件", "", "文本文件 (*.txt);;所有文件 (*)"
         )
         if path:
-            self.subtitleEdit.setText(path)
+            self._load_text_file(Path(path))
+
+    def _load_text_file(self, path: Path) -> bool:
+        try:
+            content = _read_text_with_fallback(path)
+        except OSError as exc:
+            self._warn(f"读取文本文件失败：{exc}")
+            return False
+        if not content.strip():
+            self._warn("文本文件是空的")
+            return False
+        self._set_input_mode("text")
+        self.textInput.setPlainText(content)
+        self.textOutputEdit.setText(str(path.with_name(f"{path.stem}.tts.wav")))
+        self.statusLabel.setText(f"已读取文本：{path.name}")
+        return True
+
+    def _desktop_dir(self) -> Path:
+        desktop = QStandardPaths.writableLocation(QStandardPaths.DesktopLocation)
+        return Path(desktop) if desktop else Path.home()
+
+    def _default_text_output_path(self) -> Path:
+        base = self._desktop_dir()
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        candidate = base / f"文本朗读_{stamp}.wav"
+        counter = 1
+        while candidate.exists():
+            candidate = base / f"文本朗读_{stamp}_{counter}.wav"
+            counter += 1
+        return candidate
+
+    def _text_output_path(self) -> Path:
+        raw = self.textOutputEdit.text().strip()
+        path = Path(raw).expanduser() if raw else self._default_text_output_path()
+        if path.suffix.lower() != ".wav":
+            path = path.with_suffix(".wav")
+        return path
+
+    def _browse_text_output(self) -> None:
+        current = self.textOutputEdit.text().strip()
+        if not current:
+            current = str(self._default_text_output_path())
+        path, _ = QFileDialog.getSaveFileName(
+            self, "选择朗读音频保存位置", current, "WAV 音频 (*.wav)"
+        )
+        if path:
+            out = Path(path)
+            if out.suffix.lower() != ".wav":
+                out = out.with_suffix(".wav")
+            self.textOutputEdit.setText(str(out))
+
+    def _set_input_mode(self, mode: str) -> None:
+        if mode not in ("subtitle", "text"):
+            return
+        self._input_mode = mode
+        route = "text_mode" if mode == "text" else "subtitle_mode"
+        if hasattr(self, "modePivot"):
+            self.modePivot.setCurrentItem(route)
+        is_text = mode == "text"
+        self.filesCard.setVisible(not is_text)
+        self.textCard.setVisible(is_text)
+        self.subtitleLabel.setText(
+            "直接粘贴文本或读取 TXT，整段原样交给所选引擎生成一条音频，不处理视频"
+            if is_text
+            else "根据字幕生成配音音轨，可选合入视频；也可以直接粘贴文本朗读"
+        )
+        self.startBtn.setText("生成音频" if is_text else "开始配音")
+        self._apply_option_visibility()
+        if not is_text:
             self._refresh_speakers()
+        elif hasattr(self, "speakersCard"):
+            self._clear_speaker_rows()
+            self.speakersCard.setVisible(False)
 
     def _choose_video(self) -> None:
         formats = " ".join(f"*.{fmt.value}" for fmt in SupportedVideoFormats)
@@ -1330,12 +1537,13 @@ class DubbingInterface(QWidget):
         if not Path(ref).is_file():
             self._warn(f"参考音频不存在：{ref}")
             return False
-        for row in self._speaker_rows:
-            if row["kind"] == "index_tts":
-                path = row["picker"].path().strip()
-                if path and not Path(path).is_file():
-                    self._warn(f"说话人 {row['name']} 的参考音频不存在：{path}")
-                    return False
+        if self._input_mode == "subtitle":
+            for row in self._speaker_rows:
+                if row["kind"] == "index_tts":
+                    path = row["picker"].path().strip()
+                    if path and not Path(path).is_file():
+                        self._warn(f"说话人 {row['name']} 的参考音频不存在：{path}")
+                        return False
         home = str(cfg.dubbing_index_tts_dir.value or "").strip()
         version = _MODEL_VALUES[self.modelCombo.currentIndex()]
         missing = index_tts_ready(home, version)
@@ -1517,6 +1725,11 @@ class DubbingInterface(QWidget):
         self.previewBtn.setEnabled(not busy)
         self.subtitleBtn.setEnabled(not busy)
         self.videoBtn.setEnabled(not busy)
+        self.modePivot.setEnabled(not busy)
+        self.readTxtBtn.setEnabled(not busy)
+        self.textOutputBtn.setEnabled(not busy)
+        self.textInput.setEnabled(not busy)
+        self.textOutputEdit.setEnabled(not busy)
         self.providerCombo.setEnabled(not busy)
         self.edgeVoiceCombo.setEnabled(not busy)
         self.sfVoiceCombo.setEnabled(not busy)
@@ -1527,19 +1740,27 @@ class DubbingInterface(QWidget):
 
     def _on_start(self) -> None:
         if self._preview_thread and self._preview_thread.isRunning():
-            self._warn("正在生成试听，请稍候再开始配音")
+            self._warn("正在生成试听，请稍候再开始")
             return
-        subtitle = self.subtitleEdit.text().strip()
-        video = self.videoEdit.text().strip()
-        if not subtitle:
-            self._warn("请选择字幕文件")
-            return
-        if not Path(subtitle).is_file():
-            self._warn(f"字幕文件不存在：{subtitle}")
-            return
-        if video and not Path(video).is_file():
-            self._warn(f"视频文件不存在：{video}")
-            return
+        is_text = self._input_mode == "text"
+        text = ""
+        if is_text:
+            text = self.textInput.toPlainText().strip()
+            if not text:
+                self._warn("请粘贴要朗读的文本，或读取一个 TXT 文件")
+                return
+        else:
+            subtitle = self.subtitleEdit.text().strip()
+            video = self.videoEdit.text().strip()
+            if not subtitle:
+                self._warn("请选择字幕文件")
+                return
+            if not Path(subtitle).is_file():
+                self._warn(f"字幕文件不存在：{subtitle}")
+                return
+            if video and not Path(video).is_file():
+                self._warn(f"视频文件不存在：{video}")
+                return
         try:
             dub_cfg = self._build_run_config()
         except ValueError as exc:
@@ -1548,26 +1769,41 @@ class DubbingInterface(QWidget):
         if not self._validate_dub_config(dub_cfg):
             return
 
-        subtitle_path = Path(subtitle)
-        video_path = Path(video) if video else None
-        if video_path:
-            audio_out = video_path.with_name(f"{video_path.stem}.dubbed.wav")
-            video_out = video_path.with_name(f"{video_path.stem}.dubbed.mp4")
+        if is_text:
+            audio_out = self._text_output_path()
+            self.textOutputEdit.setText(str(audio_out))
+            self._last_output_dir = str(audio_out.parent)
+            task = DubbingTask(
+                subtitle_path="",
+                video_path=None,
+                audio_output_path=str(audio_out),
+                video_output_path=None,
+                config=dub_cfg,
+                text_content=text,
+                result=None,
+            )
+            start_status = "开始生成朗读音频"
         else:
-            audio_out = subtitle_path.with_name(f"{subtitle_path.stem}.dubbed.wav")
-            video_out = None
-
-        self._last_output_dir = str(audio_out.parent)
-        task = DubbingTask(
-            subtitle_path=str(subtitle_path),
-            video_path=str(video_path) if video_path else None,
-            audio_output_path=str(audio_out),
-            video_output_path=str(video_out) if video_out else None,
-            config=dub_cfg,
-            result=None,
-        )
+            subtitle_path = Path(subtitle)
+            video_path = Path(video) if video else None
+            if video_path:
+                audio_out = video_path.with_name(f"{video_path.stem}.dubbed.wav")
+                video_out = video_path.with_name(f"{video_path.stem}.dubbed.mp4")
+            else:
+                audio_out = subtitle_path.with_name(f"{subtitle_path.stem}.dubbed.wav")
+                video_out = None
+            self._last_output_dir = str(audio_out.parent)
+            task = DubbingTask(
+                subtitle_path=str(subtitle_path),
+                video_path=str(video_path) if video_path else None,
+                audio_output_path=str(audio_out),
+                video_output_path=str(video_out) if video_out else None,
+                config=dub_cfg,
+                result=None,
+            )
+            start_status = "开始配音"
         self.progressBar.setValue(0)
-        self.statusLabel.setText("开始配音")
+        self.statusLabel.setText(start_status)
         self._set_busy(True)
         self._dubbing_thread = DubbingThread(task, self)
         self._dubbing_thread.progress.connect(self._on_dubbing_progress)
@@ -1582,17 +1818,24 @@ class DubbingInterface(QWidget):
     def _on_dubbing_finished(self, task: DubbingTask) -> None:
         self._set_busy(False)
         self.progressBar.setValue(100)
-        self.statusLabel.setText("配音完成")
+        is_text = task.text_content is not None
+        self.statusLabel.setText("朗读音频已生成" if is_text else "配音完成")
         result = task.result
         if result:
             self._last_output_dir = str(result.audio_path.parent)
-        content = "配音已完成，已保存到输出目录"
+            if is_text:
+                self.statusLabel.setText(f"朗读音频已生成：{result.audio_path.name}")
+        content = (
+            "朗读音频已生成，已保存到输出目录"
+            if is_text
+            else "配音已完成，已保存到输出目录"
+        )
         if result and result.video_path:
             content = "配音音轨和配音视频已生成"
         if result and result.warnings:
             content += f"（{len(result.warnings)} 条时长处理提示）"
         InfoBar.success(
-            title="配音完成",
+            title="生成完成" if is_text else "配音完成",
             content=content,
             duration=4000,
             position=InfoBarPosition.TOP,
@@ -1602,9 +1845,10 @@ class DubbingInterface(QWidget):
     def _on_dubbing_error(self, message: str) -> None:
         self._set_busy(False)
         self.progressBar.setValue(0)
-        self.statusLabel.setText("配音失败")
+        is_text = self._input_mode == "text"
+        self.statusLabel.setText("朗读失败" if is_text else "配音失败")
         InfoBar.error(
-            title="配音失败",
+            title="生成失败" if is_text else "配音失败",
             content=str(message),
             duration=8000,
             position=InfoBarPosition.TOP,
@@ -1617,10 +1861,17 @@ class DubbingInterface(QWidget):
             return
         subtitle = self.subtitleEdit.text().strip()
         video = self.videoEdit.text().strip()
-        for candidate in (video, subtitle):
-            if candidate and Path(candidate).is_file():
-                open_folder(str(Path(candidate).parent))
+        text_output = self.textOutputEdit.text().strip()
+        candidates = [video, subtitle]
+        if text_output:
+            candidates.append(text_output)
+        for candidate in candidates:
+            if candidate and Path(candidate).expanduser().is_file():
+                open_folder(str(Path(candidate).expanduser().parent))
                 return
+        if self._input_mode == "text":
+            open_folder(str(self._desktop_dir()))
+            return
         self._warn("还没有可打开的输出目录")
 
     def _warn(self, message: str) -> None:
