@@ -8,7 +8,7 @@
   
 </div>
 
-> 个人修改版说明：本仓库基于 WEIFENG2333/VideoCaptioner 的 v1.3.3（df59289）修改，当前选择性回迁上游至 v2.0.0（2026-12-30）；主要改动为 Qwen3-ASR / MOSS-Transcribe-Diarize 本地桥接与音频预处理支持，并按需回迁上游修复。命令行薄适配层用法见 [docs/cli.md](./docs/cli.md)。
+> 个人修改版说明：本仓库基于 WEIFENG2333/VideoCaptioner 的 v1.3.3（df59289）修改，当前选择性回迁上游至 v2.0.0（2026-12-30）；主要改动为 Qwen3-ASR / MOSS-Transcribe-Diarize 本地桥接、音频预处理支持、硬字幕 OCR 提取（桥接本地 Paddle-OCR PP-OCRv6），并按需回迁上游修复。命令行薄适配层用法见 [docs/cli.md](./docs/cli.md)。
 
 ## 📖 项目介绍
 
@@ -21,6 +21,7 @@
 - 🔄 AI字幕多线程优化与翻译，调整字幕格式、表达更地道专业
 - 🎬 支持批量视频字幕合成，提升处理效率
 - 📝 直观的字幕编辑查看界面，支持实时预览和快捷编辑
+- 🔤 支持硬字幕 OCR 提取：通过本地 Paddle-OCR（PP-OCRv6）桥接，从视频画面提取烧录字幕为可编辑字幕
 - 🤖 消耗模型 Token 少，且内置基础 LLM 模型，保证开箱即用
 
 ## 📸 界面预览

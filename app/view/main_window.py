@@ -21,6 +21,7 @@ from app.components.DonateDialog import DonateDialog
 from app.config import ASSETS_PATH, GITHUB_REPO_URL
 from app.thread.version_checker_thread import VersionChecker
 from app.view.batch_process_interface import BatchProcessInterface
+from app.view.hardsub_interface import HardsubInterface
 from app.view.home_interface import HomeInterface
 from app.view.llm_logs_interface import LLMLogsInterface
 from app.view.setting_interface import SettingInterface
@@ -37,6 +38,7 @@ class MainWindow(FluentWindow):
 
         # 创建子界面
         self.homeInterface = HomeInterface(self)
+        self.hardsubInterface = HardsubInterface(self)
         self.settingInterface = SettingInterface(self)
         self.subtitleStyleInterface = SubtitleStyleInterface(self)
         self.batchProcessInterface = BatchProcessInterface(self)
@@ -69,6 +71,7 @@ class MainWindow(FluentWindow):
         # 添加导航项
         self.addSubInterface(self.homeInterface, FIF.HOME, self.tr("主页"))
         self.addSubInterface(self.batchProcessInterface, FIF.VIDEO, self.tr("批量处理"))
+        self.addSubInterface(self.hardsubInterface, FIF.DOCUMENT, self.tr("硬字幕提取"))
         self.addSubInterface(self.subtitleStyleInterface, FIF.FONT, self.tr("字幕样式"))
         self.addSubInterface(self.llmLogsInterface, FIF.HISTORY, self.tr("请求日志"))
 
@@ -181,6 +184,10 @@ class MainWindow(FluentWindow):
 
     def closeEvent(self, event):
         # 关闭所有子界面
+        try:
+            self.hardsubInterface.closeEvent(event)
+        except Exception:
+            pass
         # self.homeInterface.close()
         # self.batchProcessInterface.close()
         # self.subtitleStyleInterface.close()

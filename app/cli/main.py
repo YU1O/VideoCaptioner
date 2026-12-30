@@ -671,6 +671,130 @@ def _cmd_download(args) -> int:
     return 0
 
 
+def _parse_roi_arg(text: str):
+    parts = [part.strip() for part in str(text).split(",")]
+    if len(parts) != 4:
+        raise CliError("--roi 格式应为 x,y,w,h（像素，原始分辨率），例如 96,612,1728,120")
+    try:
+        x, y, w, h = (int(part) for part in parts)
+    except ValueError as exc:
+        raise CliError("--roi 四个值都必须是整数") from exc
+    if w <= 0 or h <= 0:
+        raise CliError("--roi 的宽高必须大于 0")
+    return x, y, w, h
+
+
+def _resolve_hardsub_device(value: str) -> str:
+    text = str(value or "").strip().lower()
+    aliases = {
+        "gpu": "gpu:0",
+        "gpu:0": "gpu:0",
+        "cuda": "gpu:0",
+        "auto": "gpu:0",
+        "cpu": "cpu",
+    }
+    if text not in aliases:
+        raise CliError("OCR 设备仅支持 gpu:0 / cpu")
+    return aliases[text]
+
+
+def _cmd_extract_hardsub(args) -> int:
+    input_path = _require_file(args.input)
+    cfg = _load_cfg()
+    from app.core.hardsub.config import HardsubConfig, RecognizeMode
+    from app.core.hardsub.pipeline import extract_hardsub
+    from app.core.hardsub.region import detect_subtitle_region
+    from app.core.ocr.paddle_bridge import create_paddle_ocr_engine, paddle_ocr_ready
+
+    roi = _parse_roi_arg(args.roi) if args.roi else None
+    if args.no_auto_region and args.roi:
+        raise CliError("--roi 与 --no-auto-region 不能同时使用")
+
+    mode = RecognizeMode(args.mode)
+    video_path = str(input_path)
+    hardsub_cfg = HardsubConfig.from_mode(
+        video_path,
+        mode=mode,
+        roi=roi,
+        roi_is_manual=bool(roi),
+    )
+    if getattr(args, "interval", None):
+        if args.interval <= 0:
+            raise CliError("--interval 必须大于 0")
+        hardsub_cfg.sample_interval = float(args.interval)
+
+    explicit_dir = (
+        getattr(args, "paddle_ocr_dir", None)
+        or str(getattr(cfg, "paddleOcrDir", None).value or "").strip()
+        or None
+    )
+    if explicit_dir and not Path(explicit_dir).is_dir():
+        raise CliError(f"Paddle-OCR 项目目录不存在: {explicit_dir}")
+    missing = paddle_ocr_ready(explicit_dir)
+    if missing:
+        raise CliError(missing)
+
+    device_value = (
+        getattr(args, "ocr_device", None)
+        or str(getattr(cfg, "paddleOcrDevice", None).value or "gpu:0")
+    )
+    device = _resolve_hardsub_device(device_value)
+    engine = create_paddle_ocr_engine(home=explicit_dir, device=device)
+    try:
+        if not getattr(args, "quiet", False):
+            engine.warmup()
+        if roi is None and not args.no_auto_region:
+            printer = _make_progress_printer(prefix="检测字幕区域 ")
+            print("检测字幕区域...", flush=True)
+            try:
+                detected = detect_subtitle_region(
+                    video_path,
+                    engine,
+                    hardsub_cfg.region_sample_count,
+                    on_progress=lambda pct: printer(pct, ""),
+                )
+            except Exception as exc:  # noqa: BLE001
+                detected = None
+                print(f"提示: 自动检测字幕区域失败，改用底部默认区域：{exc}", file=sys.stderr)
+            if detected is not None:
+                hardsub_cfg.roi = detected.roi
+                hardsub_cfg.font_height = detected.font_height
+                print(f"字幕区域: {detected.roi}", flush=True)
+            else:
+                print("未自动识别字幕区域，使用底部默认区域", flush=True)
+
+        if getattr(args, "verbose", False):
+            print(
+                f"引擎: {engine.name}  模式: {mode.value}  抽帧间隔: "
+                f"{hardsub_cfg.sample_interval:.2f}s  ROI: "
+                f"{hardsub_cfg.roi or '底部默认带'}",
+                flush=True,
+            )
+
+        printer = _make_progress_printer(prefix="识别硬字幕 ")
+
+        def on_progress(progress) -> None:
+            printer(progress.percent, f"{progress.cue_count} 条")
+
+        data = extract_hardsub(hardsub_cfg, engine, on_progress=on_progress)
+    finally:
+        engine.close()
+
+    if not data.has_data():
+        raise CliError(
+            "未识别到字幕；可能是字幕区域不对，试试 --roi x,y,w,h 手动指定"
+        )
+
+    default_output = input_path.with_name(f"{input_path.stem}.hardsub.srt")
+    out_path = _resolve_output_path(
+        args.output, default_output, allowed_exts=SUBTITLE_OUTPUT_EXTS
+    )
+    data.save(str(out_path))
+    print(f"字幕: {len(data)} 条")
+    print(f"输出: {out_path}")
+    return 0
+
+
 def _add_transcribe_options(parser):
     parser.add_argument(
         "--asr",
@@ -817,6 +941,7 @@ def build_parser():
             "  cli.py synthesize video.mp4 -s sub.srt --subtitle-mode hard -o out.mp4\n"
             "  cli.py process video.mp4 --translator bing --target-language zh-Hans\n"
             "  cli.py download <url> -o downloads\n"
+            "  cli.py extract-hardsub video.mp4 -o out.srt\n"
         ),
     )
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -859,6 +984,44 @@ def build_parser():
     p.add_argument("--no-subtitle", action="store_true", help="不下载字幕")
     p.add_argument("--thumbnail", action="store_true", help="下载缩略图")
     p.set_defaults(func=_cmd_download)
+
+    p = subparsers.add_parser(
+        "extract-hardsub", help="从视频画面 OCR 提取硬字幕（本地 PaddleOCR PP-OCRv6）"
+    )
+    p.add_argument("input", help="视频文件")
+    p.add_argument(
+        "--mode",
+        choices=["fast", "standard", "accurate"],
+        default="standard",
+        help="抽帧密度档位：fast 0.5s / standard 0.3s / accurate 0.2s",
+    )
+    p.add_argument(
+        "--interval",
+        type=float,
+        help="自定义抽帧间隔（秒），覆盖 --mode 的预设",
+    )
+    p.add_argument(
+        "--roi",
+        help="手动字幕区 x,y,w,h（原始分辨率像素）；指定后所见即所得，不套居中/字号过滤",
+    )
+    p.add_argument(
+        "--no-auto-region",
+        action="store_true",
+        help="跳过自动检测字幕区域，直接使用底部默认区域",
+    )
+    p.add_argument(
+        "--ocr-device",
+        "--device",
+        dest="ocr_device",
+        choices=["gpu:0", "cpu", "cuda", "auto"],
+        help="Paddle-OCR 设备（默认沿用应用设置，一般为 gpu:0）",
+    )
+    p.add_argument(
+        "--paddle-ocr-dir",
+        help="Paddle-OCR 项目目录（含 bridge.py 与 .venv）",
+    )
+    p.add_argument("-o", "--output", help="输出字幕文件（默认视频旁 {stem}.hardsub.srt）")
+    p.set_defaults(func=_cmd_extract_hardsub)
 
     return parser
 

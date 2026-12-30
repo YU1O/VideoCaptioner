@@ -398,6 +398,15 @@ class Config(QConfig):
         restart=True,
     )
 
+    # ------------------- 硬字幕 OCR 配置 -------------------
+    paddleOcrDir = ConfigItem("Hardsub", "PaddleOcrDir", "")
+    paddleOcrDevice = OptionsConfigItem(
+        "Hardsub",
+        "PaddleOcrDevice",
+        "gpu:0",
+        OptionsValidator(["gpu:0", "cpu"]),
+    )
+
     # ------------------- 更新配置 -------------------
     checkUpdateAtStartUp = ConfigItem(
         "Update", "CheckUpdateAtStartUp", True, BoolValidator()

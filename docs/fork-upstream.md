@@ -101,6 +101,7 @@
 - `docs\fork-upstream.md`：本说明
 - `app\cli\`、`cli.py`、`docs\cli.md`：本地旧架构上的命令行薄适配层
 - `app\cli` 复用 `TaskFactory` 与现有任务线程；Faster Whisper 的 `auto` 设备选项与 Qwen3/MOSS 对齐，优先 CUDA、不可用时回退 CPU
+- `app\core\ocr\`、`app\core\hardsub\`、`app\view\hardsub_interface.py`、`app\thread\hardsub_thread.py`：硬字幕 OCR 提取（选择性移植上游 `f620e45` 的抽帧/区域检测/变化检测/去重管线），OCR 引擎改写为桥接本地 `C:\AI\Paddle-OCR\bridge.py` 的 PP-OCRv6；安装版运行时需额外安装 `numpy`
 
 ## 路径配置
 
@@ -111,6 +112,7 @@
 | `VIDEO_CAPTIONER_LOCAL_AI_ROOT` | 本地 AI 项目根目录 | `C:\AI` |
 | `QWEN3_ASR_HOME` | Qwen3-Audio/ASR 项目目录 | `<AI_ROOT>\Qwen3-Audio\ASR` |
 | `MOSS_ASR_HOME` | MOSS-Transcribe-Diarize 项目目录 | `<AI_ROOT>\MOSS-Transcribe-Diarize` |
+| `PADDLE_OCR_HOME` | Paddle-OCR 项目目录（含 `bridge.py` 与 `.venv`） | `<AI_ROOT>\Paddle-OCR` |
 | `VIDEO_CAPTIONER_PREP_HOME` | 音频预处理目录 | `<安装目录>\prep` |
 | `VIDEO_CAPTIONER_PREP_PYTHON` | 预处理 Python 解释器（可选） | 自动从 Qwen3/MOSS 项目 `.venv` 查找 |
 
@@ -375,3 +377,10 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
 ```
 
 回迁完成后可再打一个本地基线标签（例如 `local-YYYY-MM-DD`）并推送，方便以后对比上游。
+
+## 2026-12-30 硬字幕 OCR 桥接
+
+- 选择性移植上游 `f620e45` / `v2.0.0` 的硬字幕提取核心与界面思路：抽帧（`app\core\hardsub\frames.py`）、字幕区域自动检测（`region.py`）、变化检测与去重合并（`pipeline.py`）、`extract-hardsub` CLI 和“硬字幕提取”页面。
+- OCR 引擎没有引入 RapidOCR/ONNX Runtime，而是新增 `app\core\ocr\paddle_bridge.py`，按 JSON-lines 调用本机 `C:\AI\Paddle-OCR\bridge.py` 的 PP-OCRv6（模型不复制、不放进安装目录）；`PADDLE_OCR_HOME` 可覆盖项目目录。
+- 安装版运行时新增依赖 `numpy`（`runtime\python.exe -m pip install numpy`）；Paddle-OCR 的模型与虚拟环境仍留在原项目目录。
+- `extract-hardsub` 默认自动检测字幕区并输出 `{stem}.hardsub.srt`；`--roi` 手动区域时所见即所得，不做居中/字号过滤。

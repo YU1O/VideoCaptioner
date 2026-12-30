@@ -99,6 +99,26 @@ cli.py download <url> -o downloads
 | `--no-subtitle` | 不下载字幕 |
 | `--thumbnail` | 下载缩略图 |
 
+### `extract-hardsub` — 提取视频硬字幕
+
+```powershell
+cli.py extract-hardsub video.mp4 -o out.srt
+```
+
+使用本地 `Paddle-OCR` 项目的 `bridge.py`（PP-OCRv6，默认 `C:\AI\Paddle-OCR`，可用 `PADDLE_OCR_HOME` 或 `--paddle-ocr-dir` 覆盖），不会复制模型。默认自动检测字幕区域，输出 `{视频名}.hardsub.srt`。
+
+| 选项 | 说明 |
+| --- | --- |
+| `--mode` | 抽帧密度：`fast`（0.5s）/ `standard`（0.3s）/ `accurate`（0.2s） |
+| `--interval` | 自定义抽帧间隔（秒），覆盖 `--mode` 预设 |
+| `--roi` | 手动字幕区域 `x,y,w,h`（原始分辨率像素）；指定后所见即所得，不再做居中/字号过滤 |
+| `--no-auto-region` | 跳过自动区域检测，直接使用底部默认字幕区域 |
+| `--ocr-device` / `--device` | Paddle-OCR 设备：`gpu:0`（默认）/ `cpu`（`cuda`、`auto` 也映射为 `gpu:0`） |
+| `--paddle-ocr-dir` | Paddle-OCR 项目目录（含 `bridge.py` 与 `.venv`） |
+| `-o, --output` | 输出字幕文件（默认视频旁 `{stem}.hardsub.srt`） |
+
+运行依赖：VideoCaptioner 的 Python 运行时需要 `numpy`（`runtime\python.exe -m pip install numpy`）；OCR 推理在 Paddle-OCR 自己的 `.venv` 中完成。
+
 ## 路径与退出码
 
 - `-o` 指向已存在目录、以路径分隔符结尾或不带扩展名时按目录处理；否则按文件处理。
