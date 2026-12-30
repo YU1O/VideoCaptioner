@@ -16,6 +16,10 @@ class SpeechProviderConfig:
     gain: float = 0.0
     timeout: int = 90
     style_prompt: str = ""
+    # 云端提供商
+    api_key: str = ""
+    base_url: str = ""
+    model: str = ""
     # 本地 IndexTTS
     index_tts_home: str = ""
     index_tts_model_version: str = "2.5"

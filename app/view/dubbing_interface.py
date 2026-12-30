@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
 from PyQt5.QtCore import Qt, QUrl
 from PyQt5.QtMultimedia import QMediaContent, QMediaPlayer
 from PyQt5.QtWidgets import (
+    QDoubleSpinBox,
     QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
+    QLineEdit as QLineEditBase,
     QScrollArea,
     QSpinBox,
     QVBoxLayout,
@@ -35,10 +38,25 @@ from qfluentwidgets import (
 
 from app.common.config import cfg
 from app.common.local_paths import resolve_index_tts_home
-from app.core.dubbing import DubbingTask, build_dubbing_config
+from app.core.dubbing import (
+    DubbingTask,
+    SpeakerProfile,
+    build_dubbing_config,
+    load_dubbing_segments,
+    parse_speaker_profiles,
+)
+from app.core.dubbing.audio import probe_audio_duration_ms
 from app.core.entities import SupportedSubtitleFormats, SupportedVideoFormats
 from app.core.tts import (
     EDGE_VOICES,
+    GEMINI_DEFAULT_BASE,
+    GEMINI_DEFAULT_VOICE,
+    GEMINI_MODEL,
+    GEMINI_VOICES,
+    SILICONFLOW_DEFAULT_BASE,
+    SILICONFLOW_DEFAULT_VOICE,
+    SILICONFLOW_MODEL,
+    SILICONFLOW_VOICES,
     SpeechProviderConfig,
     index_tts_ready,
 )
@@ -53,6 +71,19 @@ _LANG_VALUES = ["auto", "ZH", "EN", "JA", "ES", "AR"]
 _LANG_LABELS = ["自动判断", "中文", "English", "日本語", "西班牙语", "阿拉伯语"]
 _MODEL_VALUES = ["2.5", "2"]
 _MODEL_LABELS = ["IndexTTS 2.5", "IndexTTS 2.0"]
+_PROVIDER_VALUES = ["edge", "index_tts", "siliconflow", "gemini"]
+_PROVIDER_LABELS = [
+    "Edge 免费配音",
+    "IndexTTS",
+    "SiliconFlow CosyVoice",
+    "Google Gemini TTS",
+]
+_PROVIDER_HINTS = {
+    "edge": "免 API Key，适合快速生成中文或英文配音",
+    "index_tts": "使用参考音频克隆音色，无需联网付费",
+    "siliconflow": "云端 CosyVoice2，支持预设音色与参考音频克隆，需要 API Key",
+    "gemini": "Google Gemini TTS，支持预置音色与风格提示，不支持克隆",
+}
 
 
 def _dropped_local_files(event) -> list[Path]:
@@ -115,12 +146,20 @@ class DubbingInterface(QWidget):
         self._last_output_dir: str | None = None
         self._last_preview_path: str | None = None
         self._player = QMediaPlayer(self)
+        self._speaker_rows: list[dict] = []
 
         self._build_ui()
         self._load_values()
         self._bind_signals()
         self._apply_provider_visibility()
         self._apply_model_visibility()
+        self._update_ref_audio_info(
+            self.refAudioEdit, self.indexRefInfoLabel, self.indexRefPlayBtn
+        )
+        self._update_ref_audio_info(
+            self.sfRefAudioEdit, self.sfRefInfoLabel, self.sfRefPlayBtn
+        )
+        self._refresh_speakers()
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
@@ -159,6 +198,7 @@ class DubbingInterface(QWidget):
 
         root.addWidget(self._build_files_card())
         root.addWidget(self._build_voice_card())
+        root.addWidget(self._build_speakers_card())
         root.addWidget(self._build_options_card())
         root.addStretch(1)
 
@@ -189,7 +229,9 @@ class DubbingInterface(QWidget):
         layout.setColumnStretch(1, 1)
 
         layout.addWidget(BodyLabel("字幕文件", card), 0, 0)
-        self.subtitleEdit = _FileDropLineEdit(card, _SUBTITLE_EXTS)
+        self.subtitleEdit = _FileDropLineEdit(
+            card, _SUBTITLE_EXTS, self._on_subtitle_edited
+        )
         self.subtitleEdit.setPlaceholderText("选择或拖入字幕文件（SRT / ASS / VTT / JSON）")
         layout.addWidget(self.subtitleEdit, 0, 1)
         self.subtitleBtn = PushButton(FIF.FOLDER, "选择字幕", card)
@@ -220,35 +262,53 @@ class DubbingInterface(QWidget):
         provider_row.setSpacing(12)
         provider_row.addWidget(BodyLabel("配音提供商", card))
         self.providerCombo = ComboBox(card)
-        self.providerCombo.addItems(["Edge 免费配音", "IndexTTS"])
+        self.providerCombo.addItems(_PROVIDER_LABELS)
         self.providerCombo.setMinimumWidth(220)
         provider_row.addWidget(self.providerCombo)
         self.providerHint = CaptionLabel(card)
         provider_row.addWidget(self.providerHint, 1)
         layout.addLayout(provider_row)
 
-        # Edge 音色
+        layout.addWidget(self._build_edge_panel(card))
+        layout.addWidget(self._build_index_panel(card))
+        layout.addWidget(self._build_siliconflow_panel(card))
+        layout.addWidget(self._build_gemini_panel(card))
+
+        # 试听
+        preview_row = QHBoxLayout()
+        preview_row.setSpacing(8)
+        preview_row.addWidget(BodyLabel("试听文案", card))
+        self.trialEdit = LineEdit(card)
+        self.trialEdit.setText("你好，这是配音试听。")
+        self.trialEdit.setPlaceholderText("输入一句试听文案")
+        preview_row.addWidget(self.trialEdit, 1)
+        self.previewBtn = PushButton(FIF.PLAY, "试听", card)
+        preview_row.addWidget(self.previewBtn)
+        layout.addLayout(preview_row)
+        return card
+
+    @staticmethod
+    def _panel_grid(panel: QWidget) -> QGridLayout:
+        grid = QGridLayout(panel)
+        grid.setContentsMargins(0, 0, 0, 0)
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(8)
+        grid.setColumnStretch(1, 1)
+        return grid
+
+    def _build_edge_panel(self, card: CardWidget) -> QWidget:
         self.edgePanel = QWidget(card)
-        edge_layout = QGridLayout(self.edgePanel)
-        edge_layout.setContentsMargins(0, 0, 0, 0)
-        edge_layout.setHorizontalSpacing(12)
-        edge_layout.setVerticalSpacing(8)
-        edge_layout.setColumnStretch(1, 1)
+        edge_layout = self._panel_grid(self.edgePanel)
         edge_layout.addWidget(BodyLabel("音色", self.edgePanel), 0, 0)
         self.edgeVoiceCombo = ComboBox(self.edgePanel)
         for label, voice_id in EDGE_VOICES:
-            self.edgeVoiceCombo.addItem(label)
-        edge_layout.addWidget(self.edgeVoiceCombo, 0, 1)
-        layout.addWidget(self.edgePanel)
+            self.edgeVoiceCombo.addItem(label, userData=voice_id)
+        edge_layout.addWidget(self.edgeVoiceCombo, 0, 1, 1, 2)
+        return self.edgePanel
 
-        # IndexTTS
+    def _build_index_panel(self, card: CardWidget) -> QWidget:
         self.indexPanel = QWidget(card)
-        index_layout = QGridLayout(self.indexPanel)
-        index_layout.setContentsMargins(0, 0, 0, 0)
-        index_layout.setHorizontalSpacing(12)
-        index_layout.setVerticalSpacing(8)
-        index_layout.setColumnStretch(1, 1)
-
+        index_layout = self._panel_grid(self.indexPanel)
         index_layout.addWidget(BodyLabel("参考音频", self.indexPanel), 0, 0)
         self.refAudioEdit = _FileDropLineEdit(
             self.indexPanel, _AUDIO_EXTS, self._on_ref_audio_edited
@@ -258,13 +318,19 @@ class DubbingInterface(QWidget):
         self.refAudioBtn = PushButton(FIF.FOLDER, "选择音频", self.indexPanel)
         index_layout.addWidget(self.refAudioBtn, 0, 2)
 
-        index_layout.addWidget(BodyLabel("IndexTTS 目录", self.indexPanel), 1, 0)
+        self.indexRefInfoLabel = CaptionLabel("未选择参考音频", self.indexPanel)
+        index_layout.addWidget(self.indexRefInfoLabel, 1, 1)
+        self.indexRefPlayBtn = PushButton(FIF.PLAY, "试听参考音频", self.indexPanel)
+        self.indexRefPlayBtn.setEnabled(False)
+        index_layout.addWidget(self.indexRefPlayBtn, 1, 2)
+
+        index_layout.addWidget(BodyLabel("IndexTTS 目录", self.indexPanel), 2, 0)
         self.indexDirEdit = LineEdit(self.indexPanel)
         self.indexDirEdit.setReadOnly(True)
         self.indexDirEdit.setPlaceholderText("Index-TTS 项目目录")
-        index_layout.addWidget(self.indexDirEdit, 1, 1)
+        index_layout.addWidget(self.indexDirEdit, 2, 1)
         self.indexDirBtn = PushButton(FIF.FOLDER, "选择目录", self.indexPanel)
-        index_layout.addWidget(self.indexDirBtn, 1, 2)
+        index_layout.addWidget(self.indexDirBtn, 2, 2)
 
         lang_row = QHBoxLayout()
         lang_row.setSpacing(10)
@@ -279,27 +345,118 @@ class DubbingInterface(QWidget):
         self.modelCombo.addItems(_MODEL_LABELS)
         lang_row.addWidget(self.modelCombo)
         lang_row.addStretch(1)
-        index_layout.addLayout(lang_row, 2, 0, 1, 3)
+        index_layout.addLayout(lang_row, 3, 0, 1, 3)
 
         self.indexHint = CaptionLabel(
             "首次试听/配音会加载 IndexTTS 模型，需要等待几十秒；模型使用 Index-TTS 自己的虚拟环境，不会装入 VideoCaptioner 运行时。",
             self.indexPanel,
         )
         self.indexHint.setWordWrap(True)
-        index_layout.addWidget(self.indexHint, 3, 0, 1, 3)
-        layout.addWidget(self.indexPanel)
+        index_layout.addWidget(self.indexHint, 4, 0, 1, 3)
+        return self.indexPanel
 
-        # 试听
-        preview_row = QHBoxLayout()
-        preview_row.setSpacing(8)
-        preview_row.addWidget(BodyLabel("试听文案", card))
-        self.trialEdit = LineEdit(card)
-        self.trialEdit.setText("你好，这是配音试听。")
-        self.trialEdit.setPlaceholderText("输入一句试听文案")
-        preview_row.addWidget(self.trialEdit, 1)
-        self.previewBtn = PushButton(FIF.PLAY, "试听", card)
-        preview_row.addWidget(self.previewBtn)
-        layout.addLayout(preview_row)
+    def _build_siliconflow_panel(self, card: CardWidget) -> QWidget:
+        self.siliconflowPanel = QWidget(card)
+        grid = self._panel_grid(self.siliconflowPanel)
+
+        grid.addWidget(BodyLabel("API Key", self.siliconflowPanel), 0, 0)
+        self.sfApiKeyEdit = LineEdit(self.siliconflowPanel)
+        self.sfApiKeyEdit.setEchoMode(QLineEditBase.Password)
+        self.sfApiKeyEdit.setPlaceholderText("SiliconFlow API Key（也可用环境变量 SILICONFLOW_API_KEY）")
+        grid.addWidget(self.sfApiKeyEdit, 0, 1, 1, 2)
+
+        grid.addWidget(BodyLabel("API 地址", self.siliconflowPanel), 1, 0)
+        self.sfApiBaseEdit = LineEdit(self.siliconflowPanel)
+        self.sfApiBaseEdit.setPlaceholderText(SILICONFLOW_DEFAULT_BASE)
+        grid.addWidget(self.sfApiBaseEdit, 1, 1, 1, 2)
+
+        grid.addWidget(BodyLabel("模型", self.siliconflowPanel), 2, 0)
+        self.sfModelEdit = LineEdit(self.siliconflowPanel)
+        self.sfModelEdit.setPlaceholderText(SILICONFLOW_MODEL)
+        grid.addWidget(self.sfModelEdit, 2, 1, 1, 2)
+
+        grid.addWidget(BodyLabel("预设音色", self.siliconflowPanel), 3, 0)
+        self.sfVoiceCombo = ComboBox(self.siliconflowPanel)
+        for label, voice_id in SILICONFLOW_VOICES:
+            self.sfVoiceCombo.addItem(label, userData=voice_id)
+        grid.addWidget(self.sfVoiceCombo, 3, 1, 1, 2)
+
+        grid.addWidget(BodyLabel("参考音频（可选）", self.siliconflowPanel), 4, 0)
+        self.sfRefAudioEdit = _FileDropLineEdit(
+            self.siliconflowPanel, _AUDIO_EXTS, self._on_sf_ref_audio_edited
+        )
+        self.sfRefAudioEdit.setPlaceholderText("留空则使用预设音色；选择音频并填写原文后使用克隆")
+        grid.addWidget(self.sfRefAudioEdit, 4, 1)
+        self.sfRefAudioBtn = PushButton(FIF.FOLDER, "选择音频", self.siliconflowPanel)
+        grid.addWidget(self.sfRefAudioBtn, 4, 2)
+
+        self.sfRefInfoLabel = CaptionLabel("未选择参考音频，将使用预设音色", self.siliconflowPanel)
+        grid.addWidget(self.sfRefInfoLabel, 5, 1)
+        self.sfRefPlayBtn = PushButton(FIF.PLAY, "试听参考音频", self.siliconflowPanel)
+        self.sfRefPlayBtn.setEnabled(False)
+        grid.addWidget(self.sfRefPlayBtn, 5, 2)
+
+        grid.addWidget(BodyLabel("参考文本", self.siliconflowPanel), 6, 0)
+        self.sfCloneTextEdit = LineEdit(self.siliconflowPanel)
+        self.sfCloneTextEdit.setPlaceholderText("参考音频中朗读的原文；使用克隆时必填")
+        grid.addWidget(self.sfCloneTextEdit, 6, 1, 1, 2)
+
+        hint = CaptionLabel(
+            "CosyVoice2 预设音色可直接使用；填写参考音频和原文后改为克隆音色。",
+            self.siliconflowPanel,
+        )
+        hint.setWordWrap(True)
+        grid.addWidget(hint, 7, 0, 1, 3)
+        return self.siliconflowPanel
+
+    def _build_gemini_panel(self, card: CardWidget) -> QWidget:
+        self.geminiPanel = QWidget(card)
+        grid = self._panel_grid(self.geminiPanel)
+
+        grid.addWidget(BodyLabel("API Key", self.geminiPanel), 0, 0)
+        self.geminiApiKeyEdit = LineEdit(self.geminiPanel)
+        self.geminiApiKeyEdit.setEchoMode(QLineEditBase.Password)
+        self.geminiApiKeyEdit.setPlaceholderText("Gemini API Key（也可用环境变量 GEMINI_API_KEY）")
+        grid.addWidget(self.geminiApiKeyEdit, 0, 1, 1, 2)
+
+        grid.addWidget(BodyLabel("API 地址", self.geminiPanel), 1, 0)
+        self.geminiApiBaseEdit = LineEdit(self.geminiPanel)
+        self.geminiApiBaseEdit.setPlaceholderText(GEMINI_DEFAULT_BASE)
+        grid.addWidget(self.geminiApiBaseEdit, 1, 1, 1, 2)
+
+        grid.addWidget(BodyLabel("模型", self.geminiPanel), 2, 0)
+        self.geminiModelEdit = LineEdit(self.geminiPanel)
+        self.geminiModelEdit.setPlaceholderText(GEMINI_MODEL)
+        grid.addWidget(self.geminiModelEdit, 2, 1, 1, 2)
+
+        grid.addWidget(BodyLabel("音色", self.geminiPanel), 3, 0)
+        self.geminiVoiceCombo = ComboBox(self.geminiPanel)
+        for label, voice_name in GEMINI_VOICES:
+            self.geminiVoiceCombo.addItem(label, userData=voice_name)
+        grid.addWidget(self.geminiVoiceCombo, 3, 1, 1, 2)
+
+        hint = CaptionLabel(
+            "Gemini TTS 不支持参考音频克隆；可在下方“高级选项”填写风格提示。",
+            self.geminiPanel,
+        )
+        hint.setWordWrap(True)
+        grid.addWidget(hint, 4, 0, 1, 3)
+        return self.geminiPanel
+
+    def _build_speakers_card(self) -> CardWidget:
+        card = CardWidget(self)
+        layout = QVBoxLayout(card)
+        layout.setContentsMargins(18, 16, 18, 16)
+        layout.setSpacing(8)
+        layout.addWidget(BodyLabel("多说话人配音", card))
+        self.speakersHint = CaptionLabel(card)
+        self.speakersHint.setWordWrap(True)
+        layout.addWidget(self.speakersHint)
+        self.speakersContainer = QWidget(card)
+        self.speakersRowsLayout = QVBoxLayout(self.speakersContainer)
+        self.speakersRowsLayout.setContentsMargins(0, 0, 0, 0)
+        self.speakersRowsLayout.setSpacing(6)
+        layout.addWidget(self.speakersContainer)
         return card
 
     def _build_options_card(self) -> CardWidget:
@@ -321,9 +478,39 @@ class DubbingInterface(QWidget):
         self.rewriteCheck.setToolTip("只改写配音文本，不修改原字幕文件；使用当前配置的 LLM")
         layout.addWidget(self.rewriteCheck, 0, 1)
 
+        speed_row = QHBoxLayout()
+        speed_row.setSpacing(8)
+        speed_row.addWidget(BodyLabel("语速", card))
+        self.speedSpin = QDoubleSpinBox(card)
+        self.speedSpin.setRange(0.5, 2.0)
+        self.speedSpin.setSingleStep(0.05)
+        self.speedSpin.setDecimals(2)
+        self.speedSpin.setSuffix("×")
+        self.speedSpin.setFixedWidth(96)
+        self.speedSpin.setToolTip(
+            "全局语速倍率：Edge / SiliconFlow 直接交给接口；IndexTTS / Gemini 在合成后变速"
+        )
+        speed_row.addWidget(self.speedSpin)
+        speed_row.addStretch(1)
+        layout.addLayout(speed_row, 1, 0)
+
+        gain_row = QHBoxLayout()
+        gain_row.setSpacing(8)
+        gain_row.addWidget(BodyLabel("音量增益", card))
+        self.gainSpin = QDoubleSpinBox(card)
+        self.gainSpin.setRange(-10.0, 10.0)
+        self.gainSpin.setSingleStep(0.5)
+        self.gainSpin.setDecimals(1)
+        self.gainSpin.setSuffix(" dB")
+        self.gainSpin.setFixedWidth(96)
+        self.gainSpin.setToolTip("不改变时间轴，只调整合成音量；0 为不增不减")
+        gain_row.addWidget(self.gainSpin)
+        gain_row.addStretch(1)
+        layout.addLayout(gain_row, 1, 1)
+
         self.mixCheck = CheckBox("混入原声（不替换原声）", card)
         self.mixCheck.setToolTip("勾选后保留视频原声并与配音混合；不勾选则完全替换原声")
-        layout.addWidget(self.mixCheck, 1, 0)
+        layout.addWidget(self.mixCheck, 2, 0)
 
         volume_row = QHBoxLayout()
         volume_row.setSpacing(8)
@@ -334,27 +521,37 @@ class DubbingInterface(QWidget):
         self.volumeSpin.setFixedWidth(96)
         volume_row.addWidget(self.volumeSpin)
         volume_row.addStretch(1)
-        layout.addLayout(volume_row, 1, 1)
+        layout.addLayout(volume_row, 2, 1)
+
+        self.duckCheck = CheckBox("配音时压低原声（闪避）", card)
+        self.duckCheck.setToolTip("保留原声作背景，但检测到配音时自动压低原声音量")
+        layout.addWidget(self.duckCheck, 3, 0)
+
+        self.styleWidget = QWidget(card)
+        style_row = QHBoxLayout(self.styleWidget)
+        style_row.setContentsMargins(0, 0, 0, 0)
+        style_row.setSpacing(8)
+        style_row.addWidget(BodyLabel("风格提示", self.styleWidget))
+        self.stylePromptEdit = LineEdit(self.styleWidget)
+        self.stylePromptEdit.setPlaceholderText(
+            "例如：自然、清晰地朗读，语速适中（SiliconFlow / Gemini 生效）"
+        )
+        style_row.addWidget(self.stylePromptEdit, 1)
+        layout.addWidget(self.styleWidget, 4, 0, 1, 2)
         return card
 
     # -------------------------------------------------------------- values
+    def _provider_index(self, provider: str) -> int:
+        return _PROVIDER_VALUES.index(provider) if provider in _PROVIDER_VALUES else 0
+
     def _load_values(self) -> None:
         provider = str(cfg.dubbing_provider.value or "edge")
-        self.providerCombo.setCurrentIndex(1 if provider == "index_tts" else 0)
-        self.providerHint.setText(
-            "免 API Key，适合快速生成中文或英文配音"
-            if provider != "index_tts"
-            else "使用参考音频克隆音色，无需联网付费"
-        )
+        self.providerCombo.setCurrentIndex(self._provider_index(provider))
 
         edge_voice = str(cfg.dubbing_edge_voice.value or EDGE_VOICES[0][1])
-        voice_index = 0
-        for index, (_, voice_id) in enumerate(EDGE_VOICES):
-            if voice_id == edge_voice:
-                voice_index = index
-                break
-        else:
-            self.edgeVoiceCombo.addItem(f"自定义音色（{edge_voice}）")
+        voice_index = self._find_combo_data(self.edgeVoiceCombo, edge_voice)
+        if voice_index < 0:
+            self.edgeVoiceCombo.addItem(f"自定义音色（{edge_voice}）", userData=edge_voice)
             voice_index = self.edgeVoiceCombo.count() - 1
         self.edgeVoiceCombo.setCurrentIndex(voice_index)
 
@@ -373,16 +570,82 @@ class DubbingInterface(QWidget):
             _MODEL_VALUES.index(model) if model in _MODEL_VALUES else 0
         )
 
+        self.sfApiKeyEdit.setText(str(cfg.dubbing_siliconflow_api_key.value or ""))
+        self.sfApiBaseEdit.setText(
+            str(cfg.dubbing_siliconflow_api_base.value or SILICONFLOW_DEFAULT_BASE)
+        )
+        self.sfModelEdit.setText(
+            str(cfg.dubbing_siliconflow_model.value or SILICONFLOW_MODEL)
+        )
+        sf_voice = str(
+            cfg.dubbing_siliconflow_voice.value or SILICONFLOW_DEFAULT_VOICE
+        )
+        sf_index = self._find_combo_data(self.sfVoiceCombo, sf_voice)
+        if sf_index < 0:
+            self.sfVoiceCombo.addItem(f"自定义音色（{sf_voice}）", userData=sf_voice)
+            sf_index = self.sfVoiceCombo.count() - 1
+        self.sfVoiceCombo.setCurrentIndex(sf_index)
+        self.sfRefAudioEdit.setText(str(cfg.dubbing_siliconflow_ref_audio.value or ""))
+        self.sfCloneTextEdit.setText(
+            str(cfg.dubbing_siliconflow_clone_text.value or "")
+        )
+
+        self.geminiApiKeyEdit.setText(str(cfg.dubbing_gemini_api_key.value or ""))
+        self.geminiApiBaseEdit.setText(
+            str(cfg.dubbing_gemini_api_base.value or GEMINI_DEFAULT_BASE)
+        )
+        self.geminiModelEdit.setText(
+            str(cfg.dubbing_gemini_model.value or GEMINI_MODEL)
+        )
+        gemini_voice = str(cfg.dubbing_gemini_voice.value or GEMINI_DEFAULT_VOICE)
+        gemini_index = self._find_combo_data(self.geminiVoiceCombo, gemini_voice)
+        if gemini_index < 0:
+            self.geminiVoiceCombo.addItem(
+                f"自定义音色（{gemini_voice}）", userData=gemini_voice
+            )
+            gemini_index = self.geminiVoiceCombo.count() - 1
+        self.geminiVoiceCombo.setCurrentIndex(gemini_index)
+
         self.fitCheck.setChecked(bool(cfg.dubbing_fit_timing.value))
         self.rewriteCheck.setChecked(bool(cfg.dubbing_rewrite_too_long.value))
         self.mixCheck.setChecked(bool(cfg.dubbing_mix_original.value))
+        self.duckCheck.setChecked(bool(cfg.dubbing_duck_original.value))
         self.volumeSpin.setValue(int(cfg.dubbing_original_volume.value or 25))
+        try:
+            speed = float(cfg.dubbing_speed.value or 1.0)
+        except (TypeError, ValueError):
+            speed = 1.0
+        self.speedSpin.setValue(max(0.5, min(2.0, speed)))
+        try:
+            gain = float(cfg.dubbing_gain.value or 0.0)
+        except (TypeError, ValueError):
+            gain = 0.0
+        self.gainSpin.setValue(max(-10.0, min(10.0, gain)))
+        self.stylePromptEdit.setText(str(cfg.dubbing_style_prompt.value or ""))
         self._update_volume_state()
+
+    @staticmethod
+    def _find_combo_data(combo: ComboBox, value: str) -> int:
+        for index in range(combo.count()):
+            if str(combo.itemData(index) or "") == value:
+                return index
+        return -1
 
     def _bind_signals(self) -> None:
         self.subtitleBtn.clicked.connect(self._choose_subtitle)
         self.videoBtn.clicked.connect(self._choose_video)
         self.refAudioBtn.clicked.connect(self._choose_ref_audio)
+        self.sfRefAudioBtn.clicked.connect(self._choose_sf_ref_audio)
+        self.indexRefPlayBtn.clicked.connect(
+            lambda: self._play_reference_audio(
+                self.refAudioEdit.text().strip(), "未选择 IndexTTS 参考音频"
+            )
+        )
+        self.sfRefPlayBtn.clicked.connect(
+            lambda: self._play_reference_audio(
+                self.sfRefAudioEdit.text().strip(), "未选择 SiliconFlow 参考音频"
+            )
+        )
         self.indexDirBtn.clicked.connect(self._choose_index_dir)
         self.previewBtn.clicked.connect(self._on_preview)
         self.startBtn.clicked.connect(self._on_start)
@@ -390,9 +653,57 @@ class DubbingInterface(QWidget):
 
         self.providerCombo.currentIndexChanged.connect(self._on_provider_changed)
         self.edgeVoiceCombo.currentIndexChanged.connect(self._on_edge_voice_changed)
+        self.sfVoiceCombo.currentIndexChanged.connect(self._on_sf_voice_changed)
+        self.geminiVoiceCombo.currentIndexChanged.connect(self._on_gemini_voice_changed)
         self.langCombo.currentIndexChanged.connect(self._on_index_lang_changed)
         self.modelCombo.currentIndexChanged.connect(self._on_index_model_changed)
         self.refAudioEdit.editingFinished.connect(self._on_ref_audio_edited)
+        self.sfRefAudioEdit.editingFinished.connect(self._on_sf_ref_audio_edited)
+        self.subtitleEdit.editingFinished.connect(self._refresh_speakers)
+
+        self.sfApiKeyEdit.editingFinished.connect(
+            lambda: cfg.set(
+                cfg.dubbing_siliconflow_api_key, self.sfApiKeyEdit.text().strip()
+            )
+        )
+        self.sfApiBaseEdit.editingFinished.connect(
+            lambda: cfg.set(
+                cfg.dubbing_siliconflow_api_base,
+                self.sfApiBaseEdit.text().strip() or SILICONFLOW_DEFAULT_BASE,
+            )
+        )
+        self.sfModelEdit.editingFinished.connect(
+            lambda: cfg.set(
+                cfg.dubbing_siliconflow_model,
+                self.sfModelEdit.text().strip() or SILICONFLOW_MODEL,
+            )
+        )
+        self.sfCloneTextEdit.editingFinished.connect(
+            lambda: cfg.set(
+                cfg.dubbing_siliconflow_clone_text, self.sfCloneTextEdit.text().strip()
+            )
+        )
+        self.geminiApiKeyEdit.editingFinished.connect(
+            lambda: cfg.set(
+                cfg.dubbing_gemini_api_key, self.geminiApiKeyEdit.text().strip()
+            )
+        )
+        self.geminiApiBaseEdit.editingFinished.connect(
+            lambda: cfg.set(
+                cfg.dubbing_gemini_api_base,
+                self.geminiApiBaseEdit.text().strip() or GEMINI_DEFAULT_BASE,
+            )
+        )
+        self.geminiModelEdit.editingFinished.connect(
+            lambda: cfg.set(
+                cfg.dubbing_gemini_model,
+                self.geminiModelEdit.text().strip() or GEMINI_MODEL,
+            )
+        )
+        self.stylePromptEdit.editingFinished.connect(
+            lambda: cfg.set(cfg.dubbing_style_prompt, self.stylePromptEdit.text().strip())
+        )
+
         self.fitCheck.toggled.connect(
             lambda checked: cfg.set(cfg.dubbing_fit_timing, bool(checked))
         )
@@ -400,23 +711,44 @@ class DubbingInterface(QWidget):
             lambda checked: cfg.set(cfg.dubbing_rewrite_too_long, bool(checked))
         )
         self.mixCheck.toggled.connect(self._on_mix_changed)
+        self.duckCheck.toggled.connect(
+            lambda checked: cfg.set(cfg.dubbing_duck_original, bool(checked))
+        )
         self.volumeSpin.valueChanged.connect(
             lambda value: cfg.set(cfg.dubbing_original_volume, int(value))
+        )
+        self.speedSpin.valueChanged.connect(
+            lambda value: cfg.set(cfg.dubbing_speed, round(float(value), 2))
+        )
+        self.gainSpin.valueChanged.connect(
+            lambda value: cfg.set(cfg.dubbing_gain, round(float(value), 1))
         )
 
     # ------------------------------------------------------------- actions
     def _provider(self) -> str:
-        return "index_tts" if self.providerCombo.currentIndex() == 1 else "edge"
+        index = self.providerCombo.currentIndex()
+        if 0 <= index < len(_PROVIDER_VALUES):
+            return _PROVIDER_VALUES[index]
+        return "edge"
+
+    def _selected_edge_voice(self) -> str:
+        return str(self.edgeVoiceCombo.currentData() or EDGE_VOICES[0][1])
+
+    def _selected_sf_voice(self) -> str:
+        return str(self.sfVoiceCombo.currentData() or SILICONFLOW_DEFAULT_VOICE)
+
+    def _selected_gemini_voice(self) -> str:
+        return str(self.geminiVoiceCombo.currentData() or GEMINI_DEFAULT_VOICE)
 
     def _apply_provider_visibility(self) -> None:
-        is_index = self._provider() == "index_tts"
-        self.edgePanel.setVisible(not is_index)
-        self.indexPanel.setVisible(is_index)
-        self.providerHint.setText(
-            "免 API Key，适合快速生成中文或英文配音"
-            if not is_index
-            else "使用参考音频克隆音色，无需联网付费"
-        )
+        provider = self._provider()
+        self.edgePanel.setVisible(provider == "edge")
+        self.indexPanel.setVisible(provider == "index_tts")
+        self.siliconflowPanel.setVisible(provider == "siliconflow")
+        self.geminiPanel.setVisible(provider == "gemini")
+        self.providerHint.setText(_PROVIDER_HINTS.get(provider, ""))
+        self.styleWidget.setVisible(provider in ("siliconflow", "gemini"))
+        self._refresh_speakers()
 
     def _apply_model_visibility(self) -> None:
         """IndexTTS 2.5 可选 5 种语言；2.0 固定中英文，语言下拉显示但不可选。"""
@@ -448,9 +780,14 @@ class DubbingInterface(QWidget):
         cfg.set(cfg.dubbing_provider, self._provider())
         self._apply_provider_visibility()
 
-    def _on_edge_voice_changed(self, index: int) -> None:
-        if 0 <= index < len(EDGE_VOICES):
-            cfg.set(cfg.dubbing_edge_voice, EDGE_VOICES[index][1])
+    def _on_edge_voice_changed(self, _index: int) -> None:
+        cfg.set(cfg.dubbing_edge_voice, self._selected_edge_voice())
+
+    def _on_sf_voice_changed(self, _index: int) -> None:
+        cfg.set(cfg.dubbing_siliconflow_voice, self._selected_sf_voice())
+
+    def _on_gemini_voice_changed(self, _index: int) -> None:
+        cfg.set(cfg.dubbing_gemini_voice, self._selected_gemini_voice())
 
     def _on_index_lang_changed(self, index: int) -> None:
         if 0 <= index < len(_LANG_VALUES):
@@ -463,13 +800,234 @@ class DubbingInterface(QWidget):
 
     def _on_ref_audio_edited(self) -> None:
         cfg.set(cfg.dubbing_index_tts_ref_audio, self.refAudioEdit.text().strip())
+        self._update_ref_audio_info(
+            self.refAudioEdit, self.indexRefInfoLabel, self.indexRefPlayBtn
+        )
+
+    def _on_sf_ref_audio_edited(self) -> None:
+        cfg.set(cfg.dubbing_siliconflow_ref_audio, self.sfRefAudioEdit.text().strip())
+        self._update_ref_audio_info(
+            self.sfRefAudioEdit, self.sfRefInfoLabel, self.sfRefPlayBtn
+        )
 
     def _on_mix_changed(self, checked: bool) -> None:
         cfg.set(cfg.dubbing_mix_original, bool(checked))
         self._update_volume_state()
 
     def _update_volume_state(self) -> None:
-        self.volumeSpin.setEnabled(self.mixCheck.isChecked())
+        enabled = self.mixCheck.isChecked()
+        self.volumeSpin.setEnabled(enabled)
+        self.duckCheck.setEnabled(enabled)
+
+    def _update_ref_audio_info(
+        self, edit: LineEdit, label: CaptionLabel, play_button: PushButton
+    ) -> None:
+        path = edit.text().strip()
+        if not path:
+            label.setText("未选择参考音频")
+            play_button.setEnabled(False)
+            return
+        if not Path(path).is_file():
+            label.setText("参考音频不存在")
+            play_button.setEnabled(False)
+            return
+        try:
+            duration_ms = probe_audio_duration_ms(path)
+        except Exception as exc:  # noqa: BLE001
+            label.setText(f"无法读取参考音频：{exc}")
+            play_button.setEnabled(False)
+            return
+        seconds = duration_ms / 1000.0
+        if seconds < 5.0:
+            label.setText(f"{seconds:.1f} 秒 · 偏短（建议 5～15 秒）")
+        elif seconds > 15.0:
+            label.setText(f"{seconds:.1f} 秒 · 偏长（建议 5～15 秒）")
+        else:
+            label.setText(f"{seconds:.1f} 秒 · 适合克隆")
+        play_button.setEnabled(True)
+
+    def _play_reference_audio(self, path: str, empty_message: str) -> None:
+        if not path:
+            self._warn(empty_message)
+            return
+        if not Path(path).is_file():
+            self._warn(f"参考音频不存在：{path}")
+            return
+        try:
+            self._player.stop()
+            self._player.setMedia(QMediaContent(QUrl.fromLocalFile(path)))
+            self._player.setVolume(80)
+            self._player.play()
+            self.statusLabel.setText("正在试听参考音频")
+        except Exception as exc:  # noqa: BLE001
+            self._warn(f"无法播放参考音频：{exc}")
+
+    # ------------------------------------------------------------------ 多说话人
+    def _load_all_speaker_data(self) -> dict:
+        raw = str(cfg.dubbing_speaker_profiles.value or "{}").strip()
+        try:
+            data = json.loads(raw) if raw else {}
+        except Exception:
+            data = {}
+        if not isinstance(data, dict):
+            return {}
+        if any(key in _PROVIDER_VALUES for key in data.keys()):
+            return data
+        if data:
+            return {self._provider(): data}
+        return {}
+
+    def _on_subtitle_edited(self) -> None:
+        self._refresh_speakers()
+
+    def _clear_speaker_rows(self) -> None:
+        while self.speakersRowsLayout.count():
+            item = self.speakersRowsLayout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self._speaker_rows = []
+
+    def _refresh_speakers(self) -> None:
+        if not hasattr(self, "speakersRowsLayout"):
+            return
+        self._clear_speaker_rows()
+        subtitle = self.subtitleEdit.text().strip()
+        if not subtitle or not Path(subtitle).is_file():
+            self.speakersHint.setText(
+                "选择字幕后会列出检测到的说话人。支持 [Alice] 台词、Alice: 台词、【小明】台词。"
+            )
+            return
+        try:
+            segments = load_dubbing_segments(subtitle)
+        except Exception as exc:  # noqa: BLE001
+            self.speakersHint.setText(f"无法解析字幕中的说话人标签：{exc}")
+            return
+        names: list[str] = []
+        for segment in segments:
+            if segment.speaker not in names:
+                names.append(segment.speaker)
+        named = [name for name in names if name != "default"]
+        if not named:
+            self.speakersHint.setText(
+                "字幕中未检测到说话人标签；如需分角色配音，可在每句开头加上 [角色名]、角色名: 或 【角色名】。"
+            )
+            return
+        # 默认说话人排最后，方便先配置具名角色
+        ordered = named + (["default"] if "default" in names else [])
+        self.speakersHint.setText(
+            f"检测到 {len(named)} 个说话人。每个角色可单独指定音色/参考音频；留空沿用上方默认音色。"
+        )
+        provider = self._provider()
+        saved = parse_speaker_profiles(
+            str(cfg.dubbing_speaker_profiles.value or "{}"), provider
+        )
+        for name in ordered:
+            row_widget = QWidget(self.speakersContainer)
+            row_layout = QHBoxLayout(row_widget)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(8)
+            display_name = "未标注（默认）" if name == "default" else name
+            name_label = BodyLabel(display_name, row_widget)
+            name_label.setMinimumWidth(110)
+            row_layout.addWidget(name_label)
+            profile = saved.get(name)
+            row = {"name": name, "kind": provider}
+            if provider == "index_tts":
+                edit = _FileDropLineEdit(row_widget, _AUDIO_EXTS)
+                edit.setPlaceholderText("留空沿用上方默认参考音频；可拖入音频")
+                if profile and profile.clone_audio_path:
+                    edit.setText(profile.clone_audio_path)
+                row_layout.addWidget(edit, 1)
+                browse = PushButton(FIF.FOLDER, "选择音频", row_widget)
+                row_layout.addWidget(browse)
+                edit.editingFinished.connect(self._save_speaker_profiles)
+                browse.clicked.connect(
+                    lambda _checked=False, target=edit: self._choose_speaker_audio(target)
+                )
+                row["edit"] = edit
+            else:
+                combo = ComboBox(row_widget)
+                combo.addItem("沿用默认音色", userData="")
+                choices = {
+                    "edge": EDGE_VOICES,
+                    "siliconflow": SILICONFLOW_VOICES,
+                    "gemini": GEMINI_VOICES,
+                }[provider]
+                for label, voice in choices:
+                    combo.addItem(label, userData=voice)
+                if profile and profile.voice:
+                    index = self._find_combo_data(combo, profile.voice)
+                    if index < 0:
+                        combo.addItem(f"自定义（{profile.voice}）", userData=profile.voice)
+                        index = combo.count() - 1
+                    combo.setCurrentIndex(index)
+                combo.currentIndexChanged.connect(self._save_speaker_profiles)
+                row_layout.addWidget(combo, 1)
+                row["combo"] = combo
+            self.speakersRowsLayout.addWidget(row_widget)
+            self._speaker_rows.append(row)
+
+    def _choose_speaker_audio(self, edit: _FileDropLineEdit) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择该说话人的参考音频", "", _AUDIO_FILTER
+        )
+        if path:
+            edit.setText(path)
+            self._save_speaker_profiles()
+
+    def _collect_speaker_profiles(self) -> dict[str, SpeakerProfile]:
+        profiles: dict[str, SpeakerProfile] = {}
+        for row in self._speaker_rows:
+            name = row["name"]
+            if row["kind"] == "index_tts":
+                path = row["edit"].text().strip()
+                if path:
+                    profiles[name] = SpeakerProfile(name=name, clone_audio_path=path)
+            else:
+                voice = str(row["combo"].currentData() or "").strip()
+                if voice:
+                    profiles[name] = SpeakerProfile(name=name, voice=voice)
+        return profiles
+
+    def _save_speaker_profiles(self) -> None:
+        if not hasattr(self, "_speaker_rows") or not self._speaker_rows:
+            return
+        all_data = self._load_all_speaker_data()
+        provider = self._provider()
+        existing = all_data.get(provider)
+        if not isinstance(existing, dict):
+            existing = {}
+        current = {
+            name: dict(values)
+            for name, values in existing.items()
+            if isinstance(values, dict)
+        }
+        for row in self._speaker_rows:
+            name = row["name"]
+            entry = dict(current.get(name, {}))
+            if row["kind"] == "index_tts":
+                path = row["edit"].text().strip()
+                if path:
+                    entry["clone_audio_path"] = path
+                else:
+                    entry.pop("clone_audio_path", None)
+                    entry.pop("clone_audio", None)
+            else:
+                voice = str(row["combo"].currentData() or "").strip()
+                if voice:
+                    entry["voice"] = voice
+                else:
+                    entry.pop("voice", None)
+            if entry:
+                current[name] = entry
+            else:
+                current.pop(name, None)
+        all_data[provider] = current
+        cfg.set(
+            cfg.dubbing_speaker_profiles,
+            json.dumps(all_data, ensure_ascii=False),
+        )
 
     # ------------------------------------------------------------------ drag & drop
     def dragEnterEvent(self, event) -> None:
@@ -492,10 +1050,18 @@ class DubbingInterface(QWidget):
                 self.videoEdit.setText(str(path))
                 got_video = True
             elif suffix in _AUDIO_EXTS and not got_audio:
-                self.refAudioEdit.setText(str(path))
+                if self._provider() == "siliconflow":
+                    self.sfRefAudioEdit.setText(str(path))
+                else:
+                    self.refAudioEdit.setText(str(path))
                 got_audio = True
         if got_audio:
-            self._on_ref_audio_edited()
+            if self._provider() == "siliconflow":
+                self._on_sf_ref_audio_edited()
+            else:
+                self._on_ref_audio_edited()
+        if got_subtitle:
+            self._refresh_speakers()
         if got_subtitle or got_video or got_audio:
             event.acceptProposedAction()
         else:
@@ -508,6 +1074,7 @@ class DubbingInterface(QWidget):
         )
         if path:
             self.subtitleEdit.setText(path)
+            self._refresh_speakers()
 
     def _choose_video(self) -> None:
         formats = " ".join(f"*.{fmt.value}" for fmt in SupportedVideoFormats)
@@ -525,6 +1092,14 @@ class DubbingInterface(QWidget):
             self.refAudioEdit.setText(path)
             self._on_ref_audio_edited()
 
+    def _choose_sf_ref_audio(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self, "选择 SiliconFlow 参考音频", "", _AUDIO_FILTER
+        )
+        if path:
+            self.sfRefAudioEdit.setText(path)
+            self._on_sf_ref_audio_edited()
+
     def _choose_index_dir(self) -> None:
         current = (
             str(cfg.dubbing_index_tts_dir.value or "").strip()
@@ -536,6 +1111,7 @@ class DubbingInterface(QWidget):
             self.indexDirEdit.setText(path)
             self.indexDirEdit.setToolTip(path)
 
+    # ----------------------------------------------------------- validation
     def _validate_index_ready(self) -> bool:
         ref = self.refAudioEdit.text().strip()
         if not ref:
@@ -544,6 +1120,12 @@ class DubbingInterface(QWidget):
         if not Path(ref).is_file():
             self._warn(f"参考音频不存在：{ref}")
             return False
+        for row in self._speaker_rows:
+            if row["kind"] == "index_tts":
+                path = row["edit"].text().strip()
+                if path and not Path(path).is_file():
+                    self._warn(f"说话人 {row['name']} 的参考音频不存在：{path}")
+                    return False
         home = str(cfg.dubbing_index_tts_dir.value or "").strip()
         version = _MODEL_VALUES[self.modelCombo.currentIndex()]
         missing = index_tts_ready(home, version)
@@ -552,17 +1134,98 @@ class DubbingInterface(QWidget):
             return False
         return True
 
-    def _make_speech_provider_config(self) -> SpeechProviderConfig:
-        dub_cfg = build_dubbing_config(cfg, provider=self._provider())
-        return SpeechProviderConfig(
+    def _validate_dub_config(self, dub_cfg) -> bool:
+        provider = dub_cfg.provider
+        if provider == "index_tts":
+            if not self._validate_index_ready():
+                return False
+        elif provider == "siliconflow":
+            if not dub_cfg.api_key:
+                self._warn("请填写 SiliconFlow API Key")
+                return False
+            for name, profile in dub_cfg.speaker_profiles.items():
+                if profile.clone_audio_path and not Path(profile.clone_audio_path).is_file():
+                    self._warn(
+                        f"说话人 {name} 的参考音频不存在：{profile.clone_audio_path}"
+                    )
+                    return False
+        elif provider == "gemini":
+            if not dub_cfg.api_key:
+                self._warn("请填写 Gemini API Key")
+                return False
+        return True
+
+    # -------------------------------------------------------------- build cfg
+    def _build_run_config(self):
+        provider = self._provider()
+        kwargs = {
+            "provider": provider,
+            "speed": round(float(self.speedSpin.value()), 2),
+            "gain": round(float(self.gainSpin.value()), 1),
+            "style_prompt": self.stylePromptEdit.text().strip(),
+            "speaker_profiles": self._collect_speaker_profiles(),
+        }
+        if provider == "edge":
+            kwargs["voice"] = self._selected_edge_voice()
+        elif provider == "index_tts":
+            kwargs["voice"] = self.refAudioEdit.text().strip()
+            kwargs["ref_audio"] = self.refAudioEdit.text().strip()
+        elif provider == "siliconflow":
+            kwargs["voice"] = self._selected_sf_voice()
+            kwargs["ref_audio"] = self.sfRefAudioEdit.text().strip()
+            kwargs["clone_text"] = self.sfCloneTextEdit.text().strip()
+            kwargs["api_key"] = self.sfApiKeyEdit.text().strip()
+            kwargs["api_base"] = (
+                self.sfApiBaseEdit.text().strip() or SILICONFLOW_DEFAULT_BASE
+            )
+            kwargs["model"] = self.sfModelEdit.text().strip() or SILICONFLOW_MODEL
+        elif provider == "gemini":
+            kwargs["voice"] = self._selected_gemini_voice()
+            kwargs["api_key"] = self.geminiApiKeyEdit.text().strip()
+            kwargs["api_base"] = (
+                self.geminiApiBaseEdit.text().strip() or GEMINI_DEFAULT_BASE
+            )
+            kwargs["model"] = self.geminiModelEdit.text().strip() or GEMINI_MODEL
+        return build_dubbing_config(cfg, **kwargs)
+
+    def _make_speech_provider_config(
+        self,
+    ) -> tuple[SpeechProviderConfig, object, str, str | None, str | None]:
+        dub_cfg = self._build_run_config()
+        response_format = (
+            "wav"
+            if dub_cfg.provider in ("index_tts", "gemini")
+            else "mp3"
+        )
+        if dub_cfg.provider == "siliconflow":
+            response_format = str(dub_cfg.response_format or "mp3")
+        speech_cfg = SpeechProviderConfig(
             provider=dub_cfg.provider,
             voice=dub_cfg.voice,
-            response_format="wav" if dub_cfg.provider == "index_tts" else "mp3",
+            response_format=response_format,
+            sample_rate=dub_cfg.sample_rate,
+            speed=dub_cfg.speed,
+            gain=dub_cfg.gain,
+            timeout=dub_cfg.timeout,
+            style_prompt=dub_cfg.style_prompt,
+            api_key=dub_cfg.api_key,
+            base_url=dub_cfg.base_url,
+            model=dub_cfg.model,
             index_tts_home=dub_cfg.index_tts_home,
             index_tts_model_version=dub_cfg.index_tts_model_version,
             index_tts_language=dub_cfg.index_tts_language,
             index_tts_device=dub_cfg.index_tts_device,
         )
+        clone_audio = None
+        clone_text = None
+        if dub_cfg.provider == "index_tts":
+            clone_audio = dub_cfg.voice or None
+        elif dub_cfg.provider == "siliconflow":
+            default_profile = dub_cfg.speaker_profiles.get("default")
+            if default_profile and default_profile.clone_audio_path:
+                clone_audio = default_profile.clone_audio_path
+                clone_text = default_profile.clone_audio_text
+        return speech_cfg, dub_cfg, dub_cfg.voice, clone_audio, clone_text
 
     def _on_preview(self) -> None:
         if self._preview_thread and self._preview_thread.isRunning():
@@ -571,14 +1234,15 @@ class DubbingInterface(QWidget):
         if not text:
             self._warn("请输入试听文案")
             return
-        if self._provider() == "index_tts":
-            if not self._validate_index_ready():
-                return
-            voice = self.refAudioEdit.text().strip()
-            clone_audio = voice
-        else:
-            voice = EDGE_VOICES[max(0, self.edgeVoiceCombo.currentIndex())][1]
-            clone_audio = None
+        try:
+            speech_cfg, dub_cfg, voice, clone_audio, clone_text = (
+                self._make_speech_provider_config()
+            )
+        except ValueError as exc:
+            self._warn(str(exc))
+            return
+        if not self._validate_dub_config(dub_cfg):
+            return
 
         if self._last_preview_path:
             try:
@@ -587,15 +1251,6 @@ class DubbingInterface(QWidget):
                 pass
             self._last_preview_path = None
 
-        main_cfg = self._make_speech_provider_config()
-        speech_cfg = SpeechProviderConfig(
-            provider=main_cfg.provider,
-            voice=voice,
-            index_tts_home=main_cfg.index_tts_home,
-            index_tts_model_version=main_cfg.index_tts_model_version,
-            index_tts_language=main_cfg.index_tts_language,
-            index_tts_device=main_cfg.index_tts_device,
-        )
         self.previewBtn.setEnabled(False)
         self.previewBtn.setText("生成中…")
         self.statusLabel.setText("正在生成试听")
@@ -609,7 +1264,13 @@ class DubbingInterface(QWidget):
                 parent=self,
             )
         self._preview_thread = TTSVoicePreviewThread(
-            speech_cfg, text, voice=voice, clone_audio_path=clone_audio, parent=self
+            speech_cfg,
+            text,
+            voice=voice,
+            clone_audio_path=clone_audio,
+            clone_audio_text=clone_text,
+            style_prompt=speech_cfg.style_prompt,
+            parent=self,
         )
         self._preview_thread.finished.connect(self._on_preview_finished)
         self._preview_thread.error.connect(self._on_preview_error)
@@ -647,6 +1308,8 @@ class DubbingInterface(QWidget):
         self.videoBtn.setEnabled(not busy)
         self.providerCombo.setEnabled(not busy)
         self.edgeVoiceCombo.setEnabled(not busy)
+        self.sfVoiceCombo.setEnabled(not busy)
+        self.geminiVoiceCombo.setEnabled(not busy)
         self.indexDirBtn.setEnabled(not busy)
 
     def _on_start(self) -> None:
@@ -664,16 +1327,13 @@ class DubbingInterface(QWidget):
         if video and not Path(video).is_file():
             self._warn(f"视频文件不存在：{video}")
             return
-        provider = self._provider()
-        if provider == "index_tts" and not self._validate_index_ready():
+        try:
+            dub_cfg = self._build_run_config()
+        except ValueError as exc:
+            self._warn(str(exc))
             return
-
-        if provider == "edge":
-            voice = EDGE_VOICES[max(0, self.edgeVoiceCombo.currentIndex())][1]
-            dub_cfg = build_dubbing_config(cfg, provider="edge", voice=voice)
-        else:
-            ref = self.refAudioEdit.text().strip()
-            dub_cfg = build_dubbing_config(cfg, provider="index_tts", ref_audio=ref)
+        if not self._validate_dub_config(dub_cfg):
+            return
 
         subtitle_path = Path(subtitle)
         video_path = Path(video) if video else None

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import math
+import re
 import subprocess
 import wave
 from dataclasses import dataclass
@@ -83,6 +84,33 @@ def _decode_audio_to_float32(
 def get_audio_duration_ms(path: str) -> int:
     samples = _decode_audio_to_float32(path)
     return int(round(samples.shape[0] * 1000.0 / _TIMELINE_SAMPLE_RATE))
+
+
+def probe_audio_duration_ms(path: str) -> int:
+    """只读 ffmpeg 头信息获取时长，不整段解码；适合检查任意长度的参考音频。"""
+    try:
+        result = subprocess.run(
+            ["ffmpeg", "-hide_banner", "-i", str(path)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        text = result.stderr.decode("utf-8", errors="replace")
+        match = re.search(
+            r"Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)", text
+        )
+        if match:
+            hours, minutes, seconds = match.groups()
+            total_ms = int(
+                round(
+                    (int(hours) * 3600 + int(minutes) * 60 + float(seconds))
+                    * 1000.0
+                )
+            )
+            if total_ms > 0:
+                return total_ms
+    except Exception:
+        pass
+    return get_audio_duration_ms(path)
 
 
 def change_tempo(input_path: str, output_path: str, factor: float) -> None:

@@ -55,6 +55,8 @@ class TTSVoicePreviewThread(QThread):
         *,
         voice: str | None = None,
         clone_audio_path: str | None = None,
+        clone_audio_text: str | None = None,
+        style_prompt: str | None = None,
         parent=None,
     ):
         super().__init__(parent)
@@ -62,17 +64,21 @@ class TTSVoicePreviewThread(QThread):
         self.text = text
         self.voice = voice
         self.clone_audio_path = clone_audio_path
+        self.clone_audio_text = clone_audio_text
+        self.style_prompt = style_prompt
 
     def run(self):
         try:
             synth = create_speech_synthesizer(self.config)
             out_dir = Path(tempfile.mkdtemp(prefix="vc-tts-preview-"))
-            ext = ".wav" if self.config.provider == "index_tts" else ".mp3"
+            ext = ".wav" if self.config.provider in ("index_tts", "gemini") else ".mp3"
             request = SynthesisRequest(
                 text=self.text,
                 output_path=str(out_dir / f"preview{ext}"),
                 voice=self.voice,
+                style_prompt=self.style_prompt or self.config.style_prompt,
                 clone_audio_path=self.clone_audio_path,
+                clone_audio_text=self.clone_audio_text,
                 language=self.config.index_tts_language,
             )
             result = synth.synthesize(request)

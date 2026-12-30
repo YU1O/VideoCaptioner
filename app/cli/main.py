@@ -31,7 +31,7 @@ TRANSLATOR_CHOICES = ["llm", "deeplx", "bing", "google"]
 QUALITY_CHOICES = ["ultra", "high", "medium", "low"]
 RENDER_MODE_CHOICES = ["ass", "rounded"]
 FORMAT_CHOICES = ["srt", "ass", "vtt", "txt", "all"]
-DUB_PROVIDER_CHOICES = ["edge", "index-tts"]
+DUB_PROVIDER_CHOICES = ["edge", "index-tts", "siliconflow", "gemini"]
 DUB_LANG_CHOICES = ["auto", "zh", "en", "ja", "es", "ar"]
 
 _TARGET_LANG_CODES = {
@@ -653,8 +653,16 @@ def _cmd_dub(args) -> int:
     subtitle_path = _require_file(args.subtitle)
     video_path = _require_file(args.video) if args.video else None
     cfg = _load_cfg()
-    from app.core.dubbing import DubbingPipeline, build_dubbing_config
-    from app.core.tts import index_tts_ready
+    from app.core.dubbing import (
+        DubbingPipeline,
+        SpeakerProfile,
+        build_dubbing_config,
+    )
+    from app.core.tts import (
+        GEMINI_VOICE_NAMES,
+        index_tts_ready,
+        is_valid_siliconflow_voice,
+    )
 
     language = None
     if args.lang:
@@ -663,33 +671,74 @@ def _cmd_dub(args) -> int:
     if args.timing:
         fit_timing = args.timing != "none"
     mix_original = args.mix_original
-    config = build_dubbing_config(
-        cfg,
-        provider=args.provider,
-        voice=args.voice,
-        ref_audio=args.ref_audio,
-        index_tts_dir=args.index_tts_dir,
-        index_tts_version=args.index_tts_version,
-        language=language,
-        fit_timing=fit_timing,
-        mix_original=mix_original,
-        original_volume=args.original_volume,
-        rewrite_too_long=args.rewrite,
-    )
+    try:
+        speaker_profiles = _build_speaker_profiles(args, SpeakerProfile)
+        config = build_dubbing_config(
+            cfg,
+            provider=args.provider,
+            voice=args.voice,
+            ref_audio=args.ref_audio,
+            clone_text=args.clone_text,
+            api_key=args.api_key,
+            api_base=args.api_base,
+            model=args.model,
+            index_tts_dir=args.index_tts_dir,
+            index_tts_version=args.index_tts_version,
+            language=language,
+            speed=args.speed,
+            gain=args.gain,
+            style_prompt=args.style_prompt,
+            fit_timing=fit_timing,
+            mix_original=mix_original,
+            audio_mode=args.audio_mode,
+            original_volume=args.original_volume,
+            rewrite_too_long=args.rewrite,
+            speaker_profiles=speaker_profiles,
+        )
+    except ValueError as exc:
+        raise CliError(str(exc)) from exc
     if args.no_cache:
         config.use_cache = False
     if args.max_speed is not None:
         if args.max_speed <= 1.0:
             raise CliError("--max-speed 必须大于 1.0")
         config.max_speed = float(args.max_speed)
+
+    def _check_audio_file(value: str, label: str) -> None:
+        if not Path(value).is_file():
+            raise CliError(f"{label}不存在: {value}")
+
     if config.provider == "index_tts":
         if not config.voice:
             raise CliError("本地 IndexTTS 需要 --ref-audio 指定参考音频，或先在设置中保存参考音频")
-        if not Path(config.voice).is_file():
-            raise CliError(f"IndexTTS 参考音频不存在: {config.voice}")
+        _check_audio_file(config.voice, "IndexTTS 参考音频")
         missing = index_tts_ready(config.index_tts_home, config.index_tts_model_version)
         if missing:
             raise CliError(missing)
+        for name, profile in config.speaker_profiles.items():
+            ref = profile.clone_audio_path or profile.voice
+            if ref:
+                _check_audio_file(ref, f"说话人 {name} 的参考音频")
+    elif config.provider == "siliconflow":
+        if not config.api_key:
+            raise CliError("SiliconFlow 需要 API Key，可传 --api-key 或设置环境变量 SILICONFLOW_API_KEY")
+        if not is_valid_siliconflow_voice(config.voice):
+            raise CliError(f"未知的 SiliconFlow 音色: {config.voice}")
+        for name, profile in config.speaker_profiles.items():
+            if profile.voice and not is_valid_siliconflow_voice(profile.voice):
+                raise CliError(f"说话人 {name} 的 SiliconFlow 音色无效: {profile.voice}")
+            if profile.clone_audio_path:
+                _check_audio_file(
+                    profile.clone_audio_path, f"说话人 {name} 的参考音频"
+                )
+    elif config.provider == "gemini":
+        if not config.api_key:
+            raise CliError("Gemini TTS 需要 API Key，可传 --api-key 或设置环境变量 GEMINI_API_KEY")
+        if config.voice and config.voice not in GEMINI_VOICE_NAMES:
+            raise CliError(f"未知的 Gemini 音色: {config.voice}")
+        for name, profile in config.speaker_profiles.items():
+            if profile.voice and profile.voice not in GEMINI_VOICE_NAMES:
+                raise CliError(f"说话人 {name} 的 Gemini 音色无效: {profile.voice}")
 
     if video_path:
         video_output = _resolve_output_path(
@@ -1036,16 +1085,66 @@ def _add_layout_option(parser):
     )
 
 
+def _split_speaker_mapping(raw: str, flag: str) -> tuple[str, str]:
+    text = str(raw or "")
+    if "=" not in text:
+        raise CliError(f"{flag} 格式应为 NAME=VALUE")
+    name, value = text.split("=", 1)
+    name = name.strip()
+    value = value.strip()
+    if not name or not value:
+        raise CliError(f"{flag} 的 NAME 和 VALUE 都不能为空")
+    return name, value
+
+
+def _build_speaker_profiles(args, profile_cls):
+    profiles = {}
+    for item in getattr(args, "speaker_voice", None) or []:
+        name, value = _split_speaker_mapping(item, "--speaker-voice")
+        profile = profiles.setdefault(name, profile_cls(name=name))
+        profile.voice = value
+    for item in getattr(args, "speaker_style", None) or []:
+        name, value = _split_speaker_mapping(item, "--speaker-style")
+        profile = profiles.setdefault(name, profile_cls(name=name))
+        profile.style_prompt = value
+    for item in getattr(args, "speaker_clone", None) or []:
+        name, value = _split_speaker_mapping(item, "--speaker-clone")
+        if "|" not in value:
+            raise CliError("--speaker-clone 格式应为 NAME=AUDIO|TEXT")
+        audio_path, transcript = value.split("|", 1)
+        audio_path = audio_path.strip()
+        transcript = transcript.strip()
+        if not audio_path or not transcript:
+            raise CliError("--speaker-clone 的 AUDIO 和 TEXT 都不能为空")
+        profile = profiles.setdefault(name, profile_cls(name=name))
+        profile.clone_audio_path = audio_path
+        profile.clone_audio_text = transcript
+    return profiles
+
+
 def _add_dub_options(parser):
     parser.add_argument("subtitle", help="字幕文件（SRT / ASS / VTT / JSON）")
     parser.add_argument("--video", help="可选：把配音合入该视频，生成 .dubbed.mp4")
     parser.add_argument(
         "--provider",
         choices=DUB_PROVIDER_CHOICES,
-        help="配音提供商：edge（免费在线）/ index-tts（本地 IndexTTS 克隆）",
+        help="配音提供商：edge / index-tts（本地克隆）/ siliconflow / gemini",
     )
-    parser.add_argument("--voice", help="Edge 音色 ID；本地 IndexTTS 也可填参考音频路径")
-    parser.add_argument("--ref-audio", help="本地 IndexTTS 的参考音频（建议 5～15 秒清晰人声）")
+    parser.add_argument(
+        "--voice",
+        help="Edge/Gemini/SiliconFlow 音色；本地 IndexTTS 也可填参考音频路径",
+    )
+    parser.add_argument(
+        "--ref-audio",
+        help="参考音频：IndexTTS 克隆必填；SiliconFlow 克隆可选（配合 --clone-text）",
+    )
+    parser.add_argument(
+        "--clone-text",
+        help="SiliconFlow 参考音频对应的原文（使用参考音频克隆时必填）",
+    )
+    parser.add_argument("--api-key", help="云端 TTS 的 API Key（SiliconFlow / Gemini）")
+    parser.add_argument("--api-base", help="云端 TTS 的 API 地址")
+    parser.add_argument("--model", help="云端 TTS 的模型名")
     parser.add_argument("--index-tts-dir", help="Index-TTS 项目目录（默认 C:\\AI\\Index-TTS）")
     parser.add_argument(
         "--index-tts-version",
@@ -1072,6 +1171,38 @@ def _add_dub_options(parser):
         type=float,
         help="超时贴合的最大加速倍率（默认 1.4；仍超出时会淡出截断并提示，避免叠音）",
     )
+    parser.add_argument(
+        "--speed",
+        type=float,
+        help="全局语速倍率 0.5～2.0（默认 1.0）",
+    )
+    parser.add_argument(
+        "--gain",
+        type=float,
+        help="音量增益 dB，-10～10（默认 0）",
+    )
+    parser.add_argument(
+        "--style-prompt",
+        help="风格提示（SiliconFlow / Gemini 生效）",
+    )
+    parser.add_argument(
+        "--speaker-voice",
+        action="append",
+        metavar="NAME=VOICE",
+        help="按说话人指定音色；可重复。IndexTTS 可填该角色的参考音频路径",
+    )
+    parser.add_argument(
+        "--speaker-style",
+        action="append",
+        metavar="NAME=PROMPT",
+        help="按说话人指定风格提示；可重复（SiliconFlow / Gemini 生效）",
+    )
+    parser.add_argument(
+        "--speaker-clone",
+        action="append",
+        metavar="NAME=AUDIO|TEXT",
+        help="按说话人指定克隆参考音频与原文；可重复（SiliconFlow 克隆必填原文）",
+    )
     mix_group = parser.add_mutually_exclusive_group()
     mix_group.add_argument(
         "--mix-original",
@@ -1085,6 +1216,11 @@ def _add_dub_options(parser):
         dest="mix_original",
         action="store_false",
         help="替换原视频声音",
+    )
+    parser.add_argument(
+        "--audio-mode",
+        choices=["replace", "mix", "duck"],
+        help="原声处理：replace=替换 / mix=固定音量混合 / duck=配音时自动压低原声",
     )
     parser.add_argument(
         "--original-volume",
@@ -1129,6 +1265,8 @@ def build_parser():
             "  cli.py process video.mp4 --translator bing --target-language zh-Hans\n"
             "  cli.py dub sub.srt --video video.mp4 --provider edge\n"
             "  cli.py dub sub.srt --provider index-tts --ref-audio voice.wav\n"
+            "  cli.py dub sub.srt --provider siliconflow --api-key KEY --ref-audio ref.wav --clone-text 原文\n"
+            "  cli.py dub sub.srt --provider gemini --api-key KEY --voice Kore\n"
             "  cli.py download <url> -o downloads\n"
             "  cli.py extract-hardsub video.mp4 -o out.srt\n"
         ),

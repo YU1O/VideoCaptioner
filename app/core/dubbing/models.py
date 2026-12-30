@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal, Optional
 
-DubbingProvider = Literal["edge", "index_tts"]
+DubbingProvider = Literal["edge", "index_tts", "siliconflow", "gemini"]
 FitMode = Literal["none", "tempo"]
 
 
@@ -74,6 +74,10 @@ class DubbingConfig:
 
     provider: DubbingProvider = "edge"
     voice: str = ""
+    # 云端提供商（SiliconFlow / Gemini）
+    api_key: str = ""
+    base_url: str = ""
+    model: str = ""
     response_format: Literal["mp3", "opus", "aac", "flac", "wav", "pcm"] = "mp3"
     sample_rate: int = 32000
     speed: float = 1.0
@@ -105,6 +109,9 @@ class DubbingConfig:
 
     def __post_init__(self):
         self.voice = (self.voice or "").strip()
+        self.api_key = (self.api_key or "").strip()
+        self.base_url = (self.base_url or "").strip()
+        self.model = (self.model or "").strip()
         self.style_prompt = (self.style_prompt or "").strip()
         self.llm_api_key = (self.llm_api_key or "").strip()
         self.llm_api_base = (self.llm_api_base or "").strip()

@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import json
 import os
 import subprocess
 import sys
@@ -19,14 +21,20 @@ from app.core.dubbing.audio import (
     get_audio_duration_ms,
     mux_dubbed_audio,
     probe_media,
+    probe_audio_duration_ms,
 )
 from app.core.dubbing.models import DubbingConfig, DubbingSegment
 from app.core.dubbing.rewriter import should_rewrite
-from app.core.dubbing.settings import build_dubbing_config
+from app.core.dubbing.settings import (
+    build_dubbing_config,
+    parse_speaker_profiles,
+)
 from app.core.dubbing.subtitle_parser import load_dubbing_segments, split_speaker
 from app.core.tts import (
     EdgeTTSSynthesizer,
+    GeminiTTSSynthesizer,
     IndexTTSSynthesizer,
+    SiliconFlowTTSSynthesizer,
     SpeechProviderConfig,
     SynthesisRequest,
     SynthesisResult,
@@ -330,6 +338,13 @@ class DubbingCoreTests(unittest.TestCase):
             self.assertLessEqual(first.fitted_duration_ms, 520)
             self.assertTrue(any("淡出截断" in w for w in result.warnings))
 
+    def test_probe_audio_duration_without_decoding(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = write_tone(Path(tmp) / "tone.wav", 440, 1200)
+            duration = probe_audio_duration_ms(str(path))
+            self.assertGreaterEqual(duration, 1150)
+            self.assertLessEqual(duration, 1250)
+
     def test_mux_video_with_dubbed_audio(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -417,6 +432,398 @@ class IndexTTSTests(unittest.TestCase):
         synth = IndexTTSSynthesizer(SpeechProviderConfig(provider="index_tts"))
         with self.assertRaises(ValueError):
             synth.synthesize(SynthesisRequest(text="你好", output_path="x.wav"))
+
+
+class CloudAndSpeakerTests(unittest.TestCase):
+    def test_parse_speaker_profiles_nested_by_provider(self):
+        raw = json.dumps(
+            {
+                "siliconflow": {"Alice": {"voice": "bella"}},
+                "gemini": {"Bob": {"voice": "Puck"}},
+            }
+        )
+        sf = parse_speaker_profiles(raw, "siliconflow")
+        self.assertEqual(list(sf.keys()), ["Alice"])
+        self.assertEqual(sf["Alice"].voice, "bella")
+        gemini = parse_speaker_profiles(raw, "gemini")
+        self.assertEqual(gemini["Bob"].voice, "Puck")
+        self.assertEqual(parse_speaker_profiles(raw, "edge"), {})
+
+    def test_build_config_for_cloud_providers(self):
+        def item(value):
+            return SimpleNamespace(value=value)
+
+        cfg = SimpleNamespace(
+            dubbing_siliconflow_api_key=item("sk-test"),
+            dubbing_siliconflow_api_base=item("https://example.test/v1"),
+            dubbing_siliconflow_model=item("FunAudioLLM/CosyVoice2-0.5B"),
+            dubbing_siliconflow_voice=item("alex"),
+            dubbing_siliconflow_ref_audio=item(""),
+            dubbing_siliconflow_clone_text=item(""),
+            dubbing_speed=item(1.25),
+            dubbing_gain=item(2.5),
+            dubbing_style_prompt=item("自然朗读"),
+            dubbing_mix_original=item(True),
+            dubbing_duck_original=item(True),
+            dubbing_speaker_profiles=item(
+                json.dumps({"siliconflow": {"Alice": {"voice": "bella"}}})
+            ),
+            llm_service=item(None),
+        )
+        config = build_dubbing_config(cfg, provider="siliconflow")
+        self.assertEqual(config.provider, "siliconflow")
+        self.assertEqual(config.voice, "FunAudioLLM/CosyVoice2-0.5B:alex")
+        self.assertEqual(config.api_key, "sk-test")
+        self.assertEqual(config.base_url, "https://example.test/v1")
+        self.assertEqual(config.model, "FunAudioLLM/CosyVoice2-0.5B")
+        self.assertEqual(config.speed, 1.25)
+        self.assertEqual(config.gain, 2.5)
+        self.assertEqual(config.style_prompt, "自然朗读")
+        self.assertTrue(config.mix_original_audio)
+        self.assertTrue(config.duck_original_audio)
+        self.assertEqual(
+            config.speaker_profiles["Alice"].voice,
+            "FunAudioLLM/CosyVoice2-0.5B:bella",
+        )
+
+        gemini = build_dubbing_config(
+            cfg,
+            provider="gemini",
+            voice="Puck",
+            api_key="gem-key",
+            audio_mode="replace",
+            speed=1.5,
+        )
+        self.assertEqual(gemini.provider, "gemini")
+        self.assertEqual(gemini.voice, "Puck")
+        self.assertEqual(gemini.api_key, "gem-key")
+        self.assertEqual(
+            gemini.base_url, "https://generativelanguage.googleapis.com/v1beta"
+        )
+        self.assertEqual(gemini.model, "gemini-3.1-flash-tts-preview")
+        self.assertFalse(gemini.mix_original_audio)
+        self.assertFalse(gemini.duck_original_audio)
+        self.assertEqual(gemini.speed, 1.5)
+
+    def test_siliconflow_requires_clone_text(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ref = write_tone(Path(tmp) / "ref.wav", 440, 600)
+
+            def item(value):
+                return SimpleNamespace(value=value)
+
+            cfg = SimpleNamespace(
+                dubbing_siliconflow_ref_audio=item(str(ref)),
+                dubbing_siliconflow_clone_text=item(""),
+                llm_service=item(None),
+            )
+            with self.assertRaises(ValueError):
+                build_dubbing_config(cfg, provider="siliconflow", api_key="k")
+
+    def test_pipeline_applies_per_speaker_voice_and_clone(self):
+        from app.core.dubbing.models import SpeakerProfile
+        from app.core.dubbing.pipeline import DubbingPipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            srt = root / "in.srt"
+            srt.write_text(
+                "1\n00:00:00,000 --> 00:00:01,000\n[Alice] 你好\n\n"
+                "2\n00:00:01,000 --> 00:00:02,000\nBob: Hello\n\n"
+                "3\n00:00:02,000 --> 00:00:03,000\n普通台词\n",
+                encoding="utf-8",
+            )
+            fake = FakeSynth(duration_ms=600)
+            config = DubbingConfig(
+                provider="siliconflow",
+                voice="FunAudioLLM/CosyVoice2-0.5B:anna",
+                use_cache=False,
+                fit_mode="none",
+                tts_workers=1,
+                speaker_profiles={
+                    "Alice": SpeakerProfile(
+                        name="Alice", voice="FunAudioLLM/CosyVoice2-0.5B:bella"
+                    ),
+                    "Bob": SpeakerProfile(
+                        name="Bob",
+                        clone_audio_path="C:/fake/bob.wav",
+                        clone_audio_text="我是 Bob",
+                    ),
+                },
+            )
+            with patch(
+                "app.core.dubbing.pipeline.create_speech_synthesizer",
+                return_value=fake,
+            ):
+                result = DubbingPipeline(config).run(
+                    str(srt),
+                    str(root / "out.wav"),
+                    work_dir=str(root / "work"),
+                )
+            by_text = {call.text: call for call in fake.calls}
+            self.assertEqual(
+                by_text["你好"].voice, "FunAudioLLM/CosyVoice2-0.5B:bella"
+            )
+            self.assertIsNone(by_text["你好"].clone_audio_path)
+            self.assertEqual(by_text["Hello"].clone_audio_path, "C:/fake/bob.wav")
+            self.assertEqual(by_text["Hello"].clone_audio_text, "我是 Bob")
+            self.assertEqual(
+                by_text["普通台词"].voice, "FunAudioLLM/CosyVoice2-0.5B:anna"
+            )
+            self.assertEqual(len(result.segments), 3)
+
+    def test_pipeline_applies_global_speed_for_gemini(self):
+        from app.core.dubbing.pipeline import DubbingPipeline
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            srt = root / "in.srt"
+            srt.write_text(
+                "1\n00:00:00,000 --> 00:00:01,500\nHello\n",
+                encoding="utf-8",
+            )
+            fake = FakeSynth(duration_ms=1000)
+            config = DubbingConfig(
+                provider="gemini",
+                voice="Kore",
+                use_cache=False,
+                fit_mode="none",
+                speed=2.0,
+                tts_workers=1,
+            )
+            with patch(
+                "app.core.dubbing.pipeline.create_speech_synthesizer",
+                return_value=fake,
+            ):
+                result = DubbingPipeline(config).run(
+                    str(srt),
+                    str(root / "out.wav"),
+                    work_dir=str(root / "work"),
+                )
+            seg = result.segments[0]
+            self.assertGreaterEqual(seg.synthesized_duration_ms, 430)
+            self.assertLessEqual(seg.synthesized_duration_ms, 570)
+            self.assertGreaterEqual(seg.fitted_duration_ms, 430)
+            self.assertLessEqual(seg.fitted_duration_ms, 570)
+
+
+class SiliconFlowSynthesizerTests(unittest.TestCase):
+    def test_cloud_synthesis_payload_and_style_prompt(self):
+        import requests
+
+        captured = {}
+
+        class FakeResponse:
+            status_code = 200
+            content = b"fake-mp3-bytes"
+            text = ""
+
+        def fake_post(url, headers=None, json=None, timeout=None, **kwargs):
+            captured.update(
+                url=url, headers=headers, payload=json, timeout=timeout, kwargs=kwargs
+            )
+            return FakeResponse()
+
+        config = SpeechProviderConfig(
+            provider="siliconflow",
+            voice="FunAudioLLM/CosyVoice2-0.5B:alex",
+            api_key="sk-test",
+            base_url="https://example.test/v1/",
+            model="FunAudioLLM/CosyVoice2-0.5B",
+            style_prompt="自然清晰地朗读",
+            speed=1.2,
+            gain=2.0,
+            sample_rate=32000,
+        )
+        synth = SiliconFlowTTSSynthesizer(config)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "a.mp3"
+            with patch.object(requests, "post", side_effect=fake_post):
+                result = synth.synthesize(
+                    SynthesisRequest(text="你好", output_path=str(out))
+                )
+            self.assertEqual(result.format, "mp3")
+            self.assertEqual(Path(result.output_path).read_bytes(), b"fake-mp3-bytes")
+        self.assertEqual(captured["url"], "https://example.test/v1/audio/speech")
+        self.assertEqual(captured["headers"]["Authorization"], "Bearer sk-test")
+        payload = captured["payload"]
+        self.assertEqual(payload["model"], "FunAudioLLM/CosyVoice2-0.5B")
+        self.assertEqual(payload["voice"], "FunAudioLLM/CosyVoice2-0.5B:alex")
+        self.assertEqual(payload["input"], "自然清晰地朗读<|endofprompt|>你好")
+        self.assertEqual(payload["speed"], 1.2)
+        self.assertEqual(payload["gain"], 2.0)
+        self.assertFalse(payload["stream"])
+
+    def test_cloud_clone_uses_uploaded_uri(self):
+        import requests
+
+        captured = {}
+
+        class FakeResponse:
+            status_code = 200
+            content = b"fake-mp3-bytes"
+            text = ""
+
+        def fake_post(url, headers=None, json=None, timeout=None, **kwargs):
+            captured["payload"] = json
+            return FakeResponse()
+
+        config = SpeechProviderConfig(
+            provider="siliconflow",
+            voice="FunAudioLLM/CosyVoice2-0.5B:anna",
+            api_key="sk-test",
+            base_url="https://example.test/v1",
+            model="FunAudioLLM/CosyVoice2-0.5B",
+        )
+        synth = SiliconFlowTTSSynthesizer(config)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "a.mp3"
+            with patch(
+                "app.core.tts.siliconflow.VoiceCloneManager.upload_voice",
+                return_value="speech:demo:abc",
+            ) as upload, patch.object(requests, "post", side_effect=fake_post):
+                synth.synthesize(
+                    SynthesisRequest(
+                        text="你好",
+                        output_path=str(out),
+                        clone_audio_path="C:/ref.wav",
+                        clone_audio_text="参考原文",
+                    )
+                )
+        upload.assert_called_once_with(
+            audio_path="C:/ref.wav",
+            text="参考原文",
+            model="FunAudioLLM/CosyVoice2-0.5B",
+        )
+        self.assertEqual(captured["payload"]["voice"], "speech:demo:abc")
+
+
+class GeminiSynthesizerTests(unittest.TestCase):
+    def test_gemini_wraps_pcm_and_applies_voice_and_style(self):
+        import requests
+
+        sample_rate = 24000
+        samples = (
+            (0.3 * np.sin(2 * np.pi * 440 * np.arange(sample_rate // 2) / sample_rate))
+            * 32767
+        ).astype("<i2")
+        response_body = {
+            "candidates": [
+                {
+                    "content": {
+                        "parts": [
+                            {
+                                "inlineData": {
+                                    "mimeType": "audio/L16;rate=24000",
+                                    "data": base64.b64encode(samples.tobytes()).decode(),
+                                }
+                            }
+                        ]
+                    }
+                }
+            ]
+        }
+
+        class FakeResponse:
+            status_code = 200
+            text = ""
+
+            def json(self):
+                return response_body
+
+        captured = {}
+
+        def fake_post(url, headers=None, json=None, timeout=None, **kwargs):
+            captured.update(url=url, headers=headers, payload=json)
+            return FakeResponse()
+
+        config = SpeechProviderConfig(
+            provider="gemini",
+            voice="Kore",
+            api_key="gem-key",
+            base_url="https://generativelanguage.googleapis.com/v1beta",
+            model="gemini-3.1-flash-tts-preview",
+        )
+        synth = GeminiTTSSynthesizer(config)
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "a.mp3"
+            with patch.object(requests, "post", side_effect=fake_post):
+                result = synth.synthesize(
+                    SynthesisRequest(
+                        text="Hello",
+                        output_path=str(out),
+                        style_prompt="Read cheerfully",
+                    )
+                )
+            self.assertEqual(result.format, "wav")
+            self.assertTrue(result.output_path.endswith(".wav"))
+            with wave.open(result.output_path, "rb") as wf:
+                self.assertEqual(wf.getframerate(), 24000)
+                self.assertEqual(wf.getnchannels(), 1)
+                self.assertEqual(wf.getnframes(), len(samples))
+        self.assertIn(
+            "/models/gemini-3.1-flash-tts-preview:generateContent", captured["url"]
+        )
+        self.assertEqual(captured["headers"]["x-goog-api-key"], "gem-key")
+        speech_config = captured["payload"]["generationConfig"]["speechConfig"]
+        self.assertEqual(
+            speech_config["voiceConfig"]["prebuiltVoiceConfig"]["voiceName"], "Kore"
+        )
+        prompt_text = captured["payload"]["contents"][0]["parts"][0]["text"]
+        self.assertIn("Read cheerfully", prompt_text)
+        self.assertIn("Hello", prompt_text)
+
+    def test_gemini_rejects_clone(self):
+        synth = GeminiTTSSynthesizer(
+            SpeechProviderConfig(provider="gemini", api_key="gem-key")
+        )
+        with self.assertRaises(ValueError):
+            synth.synthesize(
+                SynthesisRequest(
+                    text="Hello",
+                    output_path="x.wav",
+                    clone_audio_path="ref.wav",
+                    clone_audio_text="ref",
+                )
+            )
+
+
+class CliDubbingOptionsTests(unittest.TestCase):
+    def test_dub_parser_accepts_cloud_and_speaker_options(self):
+        from app.cli.main import _build_speaker_profiles, build_parser
+        from app.core.dubbing import SpeakerProfile
+
+        parser = build_parser()
+        args = parser.parse_args(
+            [
+                "dub",
+                "sub.srt",
+                "--provider",
+                "siliconflow",
+                "--api-key",
+                "sk-test",
+                "--audio-mode",
+                "duck",
+                "--speed",
+                "1.2",
+                "--gain",
+                "2.5",
+                "--style-prompt",
+                "自然朗读",
+                "--speaker-voice",
+                "Alice=bella",
+                "--speaker-clone",
+                "Bob=ref.wav|我是 Bob",
+            ]
+        )
+        self.assertEqual(args.provider, "siliconflow")
+        self.assertEqual(args.audio_mode, "duck")
+        self.assertEqual(args.speed, 1.2)
+        self.assertEqual(args.gain, 2.5)
+        profiles = _build_speaker_profiles(args, SpeakerProfile)
+        self.assertEqual(profiles["Alice"].voice, "bella")
+        self.assertEqual(profiles["Bob"].clone_audio_path, "ref.wav")
+        self.assertEqual(profiles["Bob"].clone_audio_text, "我是 Bob")
 
 
 if __name__ == "__main__":

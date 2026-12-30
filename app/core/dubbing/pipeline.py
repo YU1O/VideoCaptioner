@@ -37,6 +37,9 @@ class DubbingPipeline:
         speech_config = SpeechProviderConfig(
             provider=config.provider,
             voice=config.voice,
+            api_key=config.api_key,
+            base_url=config.base_url,
+            model=config.model,
             response_format=self._provider_response_format(config),
             sample_rate=config.sample_rate,
             speed=config.speed,
@@ -83,7 +86,7 @@ class DubbingPipeline:
         elif self.config.provider == "edge":
             workers = EDGE_TTS_WORKERS
         else:
-            workers = max(1, min(int(self.config.tts_workers or 1), total))
+            workers = max(1, min(int(self.config.tts_workers or 4), total))
         workers = max(1, min(workers, total))
 
         completed = 0
@@ -286,10 +289,22 @@ class DubbingPipeline:
                 reusable_raw = False
         if not reusable_raw:
             segment.synthesized_path = self._synthesize_with_duration_retry(segment, raw_path)
+        segment.synthesized_path = self._apply_global_speed(segment, work)
         segment.synthesized_duration_ms = get_audio_duration_ms(segment.synthesized_path)
         segment.fitted_path = self._fit_segment(segment, work)
         segment.fitted_duration_ms = get_audio_duration_ms(segment.fitted_path)
         return segment
+
+    def _apply_global_speed(self, segment: DubbingSegment, work: Path) -> str:
+        """IndexTTS / Gemini 不接收语速参数，用 atempo 在合成后统一应用。"""
+        factor = float(self.config.speed or 1.0)
+        if self.config.provider not in ("index_tts", "gemini"):
+            return segment.synthesized_path
+        if abs(factor - 1.0) < 0.0005:
+            return segment.synthesized_path
+        out_path = work / f"{segment.index:04d}_speed.wav"
+        change_tempo(segment.synthesized_path, str(out_path), factor)
+        return str(out_path)
 
     def _synthesize_with_duration_retry(self, segment: DubbingSegment, raw_path: Path) -> str:
         last_path = ""
@@ -318,7 +333,8 @@ class DubbingPipeline:
         return last_path
 
     def _needs_duration_retry(self, segment: DubbingSegment, duration_ms: int) -> bool:
-        if self.config.provider == "index_tts":
+        # 本地 IndexTTS 与付费云端接口不做整句重试；超出部分交给时间轴贴合/截断。
+        if self.config.provider != "edge":
             return False
         if self.config.fit_mode != "tempo" or not segment.target_duration_ms:
             return False
@@ -328,19 +344,28 @@ class DubbingPipeline:
         return len(segment.text_for_tts.strip()) <= 40
 
     def _provider_extension(self) -> str:
-        if self.config.provider == "index_tts":
+        if self.config.provider in ("index_tts", "gemini"):
             return "wav"
-        return "mp3"
+        if self.config.provider == "edge":
+            return "mp3"
+        fmt = str(self.config.response_format or "mp3").lower()
+        return fmt if fmt in ("mp3", "opus", "wav", "flac", "aac", "pcm") else "mp3"
 
     @staticmethod
     def _provider_response_format(
         config: DubbingConfig,
     ) -> Literal["mp3", "opus", "aac", "flac", "wav", "pcm"]:
-        if config.provider == "index_tts":
+        if config.provider in ("index_tts", "gemini"):
             return "wav"
+        if config.provider == "edge":
+            return "mp3"
+        fmt = str(config.response_format or "mp3").lower()
+        if fmt in ("mp3", "opus", "wav", "pcm"):
+            return fmt  # type: ignore[return-value]
         return "mp3"
 
     def _segment_hash(self, segment: DubbingSegment) -> str:
+        cloud = self.config.provider in ("siliconflow", "gemini")
         raw = "|".join(
             [
                 segment.text_for_tts,
@@ -349,6 +374,8 @@ class DubbingPipeline:
                 segment.clone_audio_path or "",
                 segment.clone_audio_text or "",
                 str(self.config.provider),
+                self.config.model if cloud else "",
+                self.config.base_url if cloud else "",
                 str(self.config.speed),
                 str(self.config.gain),
                 str(self.config.sample_rate),

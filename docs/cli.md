@@ -95,22 +95,43 @@ cli.py dub sub.srt --video video.mp4 --provider edge --voice zh-CN-XiaoxiaoNeura
 
 # 本地 IndexTTS 克隆音色
 cli.py dub sub.srt --video video.mp4 --provider index-tts --ref-audio voice.wav
+
+# SiliconFlow 预设音色 / 参考音频克隆
+cli.py dub sub.srt --provider siliconflow --api-key KEY --voice anna
+cli.py dub sub.srt --provider siliconflow --api-key KEY --ref-audio ref.wav --clone-text "参考音频原文"
+
+# Gemini TTS
+cli.py dub sub.srt --provider gemini --api-key KEY --voice Kore --style-prompt "自然清晰地朗读"
+
+# 多说话人 + 原声闪避
+cli.py dub sub.srt --video video.mp4 --provider index-tts --ref-audio default.wav `
+  --speaker-voice "Alice=alice.wav" --speaker-voice "Bob=bob.wav"
+cli.py dub sub.srt --video video.mp4 --provider siliconflow --api-key KEY `
+  --speaker-voice "Alice=bella" --speaker-clone "Bob=ref.wav|我是 Bob" --audio-mode duck
 ```
 
 | 选项 | 说明 |
 | --- | --- |
 | `subtitle` | 字幕文件（SRT / ASS / VTT / JSON，必填） |
 | `--video` | 可选；提供后同时生成 `.dubbed.mp4` |
-| `--provider` | `edge`（免费在线，免 Key）/ `index-tts`（本地克隆） |
-| `--voice` | Edge 音色 ID；本地克隆时也可填参考音频路径 |
-| `--ref-audio` | 本地 IndexTTS 参考音频（建议 5～15 秒清晰人声） |
+| `--provider` | `edge`（免费在线）/ `index-tts`（本地克隆）/ `siliconflow`（CosyVoice2，支持克隆）/ `gemini`（不支持克隆） |
+| `--voice` | Edge / Gemini / SiliconFlow 音色；本地 IndexTTS 也可填参考音频路径 |
+| `--ref-audio` | 参考音频：IndexTTS 克隆必填；SiliconFlow 克隆可选（需配合 `--clone-text`） |
+| `--clone-text` | SiliconFlow 参考音频对应的原文（克隆时必填） |
+| `--api-key` / `--api-base` / `--model` | 云端提供商的 API Key、接口地址和模型（也可用环境变量 `SILICONFLOW_API_KEY` / `GEMINI_API_KEY`） |
 | `--index-tts-dir` | Index-TTS 项目目录（默认 `C:\AI\Index-TTS`） |
 | `--index-tts-version` | `2.5`（默认）或 `2` |
 | `--lang` | IndexTTS 朗读语言：`auto` / `zh` / `en` / `ja` / `es` / `ar`（仅 2.5 生效；2.0 只支持中文和英文，不需要指定） |
 | `--text-track` | `auto`（优先译文）/ `source` / `target` |
 | `--timing` | `balanced`（默认，短句保持自然语速，超时小幅加速）/ `none` |
 | `--max-speed` | 超时贴合的最大加速倍率，默认 `1.4`；仍超出时会合并重复句或在下一句前淡出截断并提示，避免叠音 |
+| `--speed` / `--gain` | 全局语速倍率 `0.5`～`2.0`（默认 `1.0`）与音量增益 `-10`～`10` dB（默认 `0`） |
+| `--style-prompt` | 风格提示（SiliconFlow / Gemini 生效） |
+| `--speaker-voice NAME=VOICE` | 按说话人指定音色；可重复。IndexTTS 可填该角色的参考音频路径 |
+| `--speaker-style NAME=PROMPT` | 按说话人指定风格提示；可重复（SiliconFlow / Gemini 生效） |
+| `--speaker-clone NAME=AUDIO\|TEXT` | 按说话人指定克隆参考音频与原文；可重复（SiliconFlow 克隆必填原文） |
 | `--mix-original` / `--no-mix-original` | 混入原声 / 替换原声 |
+| `--audio-mode` | `replace` / `mix` / `duck`；`duck` 在配音出现时自动压低原声 |
 | `--original-volume` | 混音时原声音量（`0`～`1`） |
 | `--rewrite` / `--no-rewrite` | 是否用当前 LLM 压缩过长台词（只改配音，不改字幕） |
 | `--audio-output` | 配音音轨输出路径（默认 `.dubbed.wav`） |
@@ -118,7 +139,7 @@ cli.py dub sub.srt --video video.mp4 --provider index-tts --ref-audio voice.wav
 | `-o, --output` | 输出视频（有 `--video` 时）或音轨文件/目录 |
 | `--quiet` | 不显示进度 |
 
-字幕中的 `[说话人]`、`说话人:`、`【说话人】` 标签会自动识别；当前 CLI 使用同一音色，多说话人分角色配音在核心配置中通过 `speaker_profiles` 提供。
+字幕中的 `[说话人]`、`说话人:`、`【说话人】` 标签会自动识别；未单独配置的角色沿用默认音色/参考音频。没有标签的普通字幕会全部使用默认音色。
 
 ### `download` — 从 URL 下载视频与字幕
 

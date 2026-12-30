@@ -424,7 +424,7 @@ class Config(QConfig):
         "Dubbing",
         "Provider",
         "edge",
-        OptionsValidator(["edge", "index_tts"]),
+        OptionsValidator(["edge", "index_tts", "siliconflow", "gemini"]),
     )
     dubbing_edge_voice = ConfigItem(
         "Dubbing", "EdgeVoice", "zh-CN-XiaoxiaoNeural"
@@ -455,12 +455,49 @@ class Config(QConfig):
     dubbing_mix_original = ConfigItem(
         "Dubbing", "MixOriginal", False, BoolValidator()
     )
+    dubbing_duck_original = ConfigItem(
+        "Dubbing", "DuckOriginal", False, BoolValidator()
+    )
     dubbing_original_volume = RangeConfigItem(
         "Dubbing", "OriginalVolume", 25, RangeValidator(0, 100)
     )
     dubbing_rewrite_too_long = ConfigItem(
         "Dubbing", "RewriteTooLong", False, BoolValidator()
     )
+    dubbing_speed = ConfigItem("Dubbing", "Speed", 1.0)
+    dubbing_gain = ConfigItem("Dubbing", "Gain", 0.0)
+    dubbing_style_prompt = ConfigItem("Dubbing", "StylePrompt", "")
+    dubbing_speaker_profiles = ConfigItem("Dubbing", "SpeakerProfiles", "{}")
+    # SiliconFlow CosyVoice2
+    dubbing_siliconflow_api_key = ConfigItem(
+        "Dubbing", "SiliconFlowApiKey", ""
+    )
+    dubbing_siliconflow_api_base = ConfigItem(
+        "Dubbing", "SiliconFlowApiBase", "https://api.siliconflow.cn/v1"
+    )
+    dubbing_siliconflow_model = ConfigItem(
+        "Dubbing", "SiliconFlowModel", "FunAudioLLM/CosyVoice2-0.5B"
+    )
+    dubbing_siliconflow_voice = ConfigItem(
+        "Dubbing", "SiliconFlowVoice", "FunAudioLLM/CosyVoice2-0.5B:anna"
+    )
+    dubbing_siliconflow_ref_audio = ConfigItem(
+        "Dubbing", "SiliconFlowRefAudio", ""
+    )
+    dubbing_siliconflow_clone_text = ConfigItem(
+        "Dubbing", "SiliconFlowCloneText", ""
+    )
+    # Google Gemini TTS
+    dubbing_gemini_api_key = ConfigItem("Dubbing", "GeminiApiKey", "")
+    dubbing_gemini_api_base = ConfigItem(
+        "Dubbing",
+        "GeminiApiBase",
+        "https://generativelanguage.googleapis.com/v1beta",
+    )
+    dubbing_gemini_model = ConfigItem(
+        "Dubbing", "GeminiModel", "gemini-3.1-flash-tts-preview"
+    )
+    dubbing_gemini_voice = ConfigItem("Dubbing", "GeminiVoice", "Kore")
 
     # ------------------- 更新配置 -------------------
     checkUpdateAtStartUp = ConfigItem(

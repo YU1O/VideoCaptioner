@@ -407,3 +407,12 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
 - CLI 新增 `dub` 子命令，支持 Edge 与本地 IndexTTS、时长贴合/关闭、原声混合/替换、`--original-volume`、LLM 改写开关、`--no-cache` 等；默认输出源文件旁 `.dubbed.wav`，提供 `--video` 时另生成 `.dubbed.mp4`。
 - GUI 新增“配音”页（沿用现有深色卡片与字体风格，不照搬 2.0 UI）：字幕/视频选择、提供商切换、Edge 音色下拉、本地参考音频/IndexTTS 目录/语言/模型版本、试听播放、时长贴合、原声混音与音量、LLM 改写、进度条与输出目录入口；设置持久化在 `[Dubbing]` 配置节。
 - 安装版运行时新增依赖 `edge-tts>=7.0.0`；`requirements.txt` 同步补充。新增 `tests\test_dubbing.py` 12 项测试；实际验证 Edge TTS 带视频配音（含 mux）与本地 IndexTTS 2.5 克隆合成。
+
+## 2026-12-31 配音补齐：多说话人、云端提供商与高级参数
+
+- 新增云端 TTS：`app\core\tts\siliconflow.py`（SiliconFlow CosyVoice2，/audio/speech，8 个预设音色，参考音频上传获得 URI 并缓存到 `AppData/cache/tts_voice_uris.json`，支持 `<|endofprompt|>` 风格提示、speed/gain）和 `app\core\tts\gemini.py`（Gemini `generateContent` 音频输出，30 个预置音色，解析 base64 PCM/24kHz 封装 WAV，3 次重试、风格提示、增益后处理；不支持克隆）。
+- `DubbingConfig` / `SpeechProviderConfig` 增加 api_key、base_url、model；`build_dubbing_config` 支持 `siliconflow`、`gemini`，按提供商持久化音色/参考音频/克隆文本和 API 配置，合并说话人配置；`DubbingPipeline` 为云端提供商并行合成，IndexTTS/Gemini 的全局语速用 atempo 后处理。
+- 多说话人：字幕解析的说话人标签映射到 `SpeakerProfile`；配音页新增“多说话人配音”卡片，按字幕自动列出角色，IndexTTS 每个角色可单独选参考音频，Edge/SiliconFlow/Gemini 可单独选音色，留空沿用默认；配置按提供商保存到 `[Dubbing] SpeakerProfiles`。CLI 新增 `--speaker-voice`、`--speaker-style`、`--speaker-clone`。
+- 参考音频检查与试听：IndexTTS / SiliconFlow 参考音频框下方显示时长与 5～15 秒建议，提供“试听参考音频”按钮；时长用 ffmpeg 头信息探测，不整段解码。
+- 高级参数：配音页与 CLI 新增 `--speed`（0.5～2.0）、`--gain`（-10～10 dB）、`--style-prompt`、`--audio-mode replace|mix|duck`（配音时侧链闪避原声）以及云端 `--api-key` / `--api-base` / `--model`、`--clone-text`。
+- 测试与验证：`tests\test_dubbing.py` 扩展到 27 项（多说话人映射、云端配置、SiliconFlow 请求/克隆、Gemini PCM 封装与克隆拒绝、全局语速、CLI 参数、参考音频时长探测）；离屏验证配音页四个提供商面板与说话人列表。
