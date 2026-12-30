@@ -398,3 +398,12 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
   - 新增 `app\core\download\media.py`：无 Qt 的 `MediaDownloader`，承载 yt-dlp 下载、TED 403 改 HLS、YouTube 403 改 android 播放端、B 站匿名 buvid 与 API 回退、字幕直链按站代理重下；保留本地按标题建子目录、`subtitle/【下载字幕】` 布局和四元组返回契约。
   - `app\thread\video_download_thread.py` 改为仅做 Qt 信号转发；CLI `download` 直接调用核心引擎，与界面共用同一实现。
 - 测试与验证：`tests\test_download.py` 扩展至 27 项（代理分流、浏览器登录态阶梯、友好报错、站点回退、核心引擎），全量测试同步执行；同步安装版后验证运行时导入与真实下载/解析。
+
+## 2026-12-31 配音 TTS 回迁（核心 + CLI + Edge/本地 IndexTTS）
+
+- 选择性移植上游 `v2.0.0` 配音管线的核心思路（不搬 SiliconFlow/Gemini 与 2.0 整套音色库 UI）：
+  - 新增 `app\core\dubbing\`：`subtitle_parser.py`（SRT/ASS/VTT/JSON，识别 `[Alice]`、`Alice:`、`【小明】` 说话人标签）、`rewriter.py`（可选 LLM 压缩过长台词）、`audio.py`（FFmpeg 解码/编码、活动语音 RMS 归一、软限幅、atempo 变速拼装、混音/侧链闪避与原声替换合入视频）、`pipeline.py`（并行合成、分段缓存、时长贴合、报告输出）。
+  - 新增 `app\core\tts\`：`edge.py` 封装 `edge-tts`（免费在线、18 个内置中/英/粤/台常用音色、3 次重试）；`index_tts.py` + `index_tts_bridge.py` 通过 JSON-lines 常驻子进程桥接本机 `C:\AI\Index-TTS` 的独立 `.venv`（不把 PyTorch/IndexTTS 装入安装版运行时），默认 IndexTTS 2.5，支持 2.0 切换与 ZH/EN/JA/ES/AR。
+- CLI 新增 `dub` 子命令，支持 Edge 与本地 IndexTTS、时长贴合/关闭、原声混合/替换、`--original-volume`、LLM 改写开关、`--no-cache` 等；默认输出源文件旁 `.dubbed.wav`，提供 `--video` 时另生成 `.dubbed.mp4`。
+- GUI 新增“配音”页（沿用现有深色卡片与字体风格，不照搬 2.0 UI）：字幕/视频选择、提供商切换、Edge 音色下拉、本地参考音频/IndexTTS 目录/语言/模型版本、试听播放、时长贴合、原声混音与音量、LLM 改写、进度条与输出目录入口；设置持久化在 `[Dubbing]` 配置节。
+- 安装版运行时新增依赖 `edge-tts>=7.0.0`；`requirements.txt` 同步补充。新增 `tests\test_dubbing.py` 12 项测试；实际验证 Edge TTS 带视频配音（含 mux）与本地 IndexTTS 2.5 克隆合成。

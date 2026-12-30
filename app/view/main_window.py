@@ -21,6 +21,7 @@ from app.components.DonateDialog import DonateDialog
 from app.config import ASSETS_PATH, GITHUB_REPO_URL
 from app.core.task_factory import TaskFactory
 from app.view.batch_process_interface import BatchProcessInterface
+from app.view.dubbing_interface import DubbingInterface
 from app.view.hardsub_interface import HardsubInterface
 from app.view.home_interface import HomeInterface
 from app.view.llm_logs_interface import LLMLogsInterface
@@ -39,6 +40,7 @@ class MainWindow(FluentWindow):
         # 创建子界面
         self.homeInterface = HomeInterface(self)
         self.hardsubInterface = HardsubInterface(self)
+        self.dubbingInterface = DubbingInterface(self)
         self.settingInterface = SettingInterface(self)
         self.subtitleStyleInterface = SubtitleStyleInterface(self)
         self.batchProcessInterface = BatchProcessInterface(self)
@@ -65,6 +67,7 @@ class MainWindow(FluentWindow):
         self.addSubInterface(self.homeInterface, FIF.HOME, self.tr("主页"))
         self.addSubInterface(self.batchProcessInterface, FIF.VIDEO, self.tr("批量处理"))
         self.addSubInterface(self.hardsubInterface, FIF.DOCUMENT, self.tr("硬字幕提取"))
+        self.addSubInterface(self.dubbingInterface, FIF.MICROPHONE, self.tr("配音"))
         self.addSubInterface(self.subtitleStyleInterface, FIF.FONT, self.tr("字幕样式"))
         self.addSubInterface(self.llmLogsInterface, FIF.HISTORY, self.tr("请求日志"))
 

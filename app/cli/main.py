@@ -3,6 +3,7 @@ import contextlib
 import io
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 AUDIO_EXTS = {
@@ -30,6 +31,8 @@ TRANSLATOR_CHOICES = ["llm", "deeplx", "bing", "google"]
 QUALITY_CHOICES = ["ultra", "high", "medium", "low"]
 RENDER_MODE_CHOICES = ["ass", "rounded"]
 FORMAT_CHOICES = ["srt", "ass", "vtt", "txt", "all"]
+DUB_PROVIDER_CHOICES = ["edge", "index-tts"]
+DUB_LANG_CHOICES = ["auto", "zh", "en", "ja", "es", "ar"]
 
 _TARGET_LANG_CODES = {
     "zh": "CHINESE_SIMPLIFIED",
@@ -646,6 +649,91 @@ def _cmd_process(args) -> int:
     return 0
 
 
+def _cmd_dub(args) -> int:
+    subtitle_path = _require_file(args.subtitle)
+    video_path = _require_file(args.video) if args.video else None
+    cfg = _load_cfg()
+    from app.core.dubbing import DubbingPipeline, build_dubbing_config
+    from app.core.tts import index_tts_ready
+
+    language = None
+    if args.lang:
+        language = "auto" if args.lang == "auto" else args.lang.upper()
+    fit_timing = None
+    if args.timing:
+        fit_timing = args.timing != "none"
+    mix_original = args.mix_original
+    config = build_dubbing_config(
+        cfg,
+        provider=args.provider,
+        voice=args.voice,
+        ref_audio=args.ref_audio,
+        index_tts_dir=args.index_tts_dir,
+        index_tts_version=args.index_tts_version,
+        language=language,
+        fit_timing=fit_timing,
+        mix_original=mix_original,
+        original_volume=args.original_volume,
+        rewrite_too_long=args.rewrite,
+    )
+    if args.no_cache:
+        config.use_cache = False
+    if args.max_speed is not None:
+        if args.max_speed <= 1.0:
+            raise CliError("--max-speed 必须大于 1.0")
+        config.max_speed = float(args.max_speed)
+    if config.provider == "index_tts":
+        if not config.voice:
+            raise CliError("本地 IndexTTS 需要 --ref-audio 指定参考音频，或先在设置中保存参考音频")
+        if not Path(config.voice).is_file():
+            raise CliError(f"IndexTTS 参考音频不存在: {config.voice}")
+        missing = index_tts_ready(config.index_tts_home, config.index_tts_model_version)
+        if missing:
+            raise CliError(missing)
+
+    if video_path:
+        video_output = _resolve_output_path(
+            args.output,
+            Path(video_path).with_name(Path(video_path).stem + ".dubbed.mp4"),
+            VIDEO_OUTPUT_EXTS,
+        )
+        audio_output = _resolve_output_path(
+            args.audio_output,
+            Path(video_path).with_name(Path(video_path).stem + ".dubbed.wav"),
+            {".wav", ".mp3", ".flac", ".m4a"},
+        )
+    else:
+        video_output = None
+        chosen = args.audio_output or args.output
+        audio_output = _resolve_output_path(
+            chosen,
+            Path(subtitle_path).with_name(Path(subtitle_path).stem + ".dubbed.wav"),
+            {".wav", ".mp3", ".flac", ".m4a"},
+        )
+
+    callback = None if getattr(args, "quiet", False) else _make_progress_printer(prefix="配音 ")
+    try:
+        with tempfile.TemporaryDirectory(prefix="vc-dub-") as work_dir:
+            result = DubbingPipeline(config).run(
+                str(subtitle_path),
+                str(audio_output),
+                work_dir=work_dir,
+                video_path=str(video_path) if video_path else None,
+                output_video_path=str(video_output) if video_output else None,
+                text_track=getattr(args, "text_track", None) or "auto",
+                callback=callback,
+            )
+    except Exception as exc:
+        raise CliError(f"配音失败: {exc}") from exc
+
+    print(f"配音音轨: {result.audio_path}")
+    if result.video_path:
+        print(f"配音视频: {result.video_path}")
+    if result.warnings:
+        print(f"提示: {len(result.warnings)} 句超出目标时长，已尽量变速贴合", file=sys.stderr)
+    return 0
+
+
 def _cmd_download(args) -> int:
     cfg = _load_cfg()
     output_dir = _resolve_output_dir(args.output, cfg.work_dir.value)
@@ -948,6 +1036,83 @@ def _add_layout_option(parser):
     )
 
 
+def _add_dub_options(parser):
+    parser.add_argument("subtitle", help="字幕文件（SRT / ASS / VTT / JSON）")
+    parser.add_argument("--video", help="可选：把配音合入该视频，生成 .dubbed.mp4")
+    parser.add_argument(
+        "--provider",
+        choices=DUB_PROVIDER_CHOICES,
+        help="配音提供商：edge（免费在线）/ index-tts（本地 IndexTTS 克隆）",
+    )
+    parser.add_argument("--voice", help="Edge 音色 ID；本地 IndexTTS 也可填参考音频路径")
+    parser.add_argument("--ref-audio", help="本地 IndexTTS 的参考音频（建议 5～15 秒清晰人声）")
+    parser.add_argument("--index-tts-dir", help="Index-TTS 项目目录（默认 C:\\AI\\Index-TTS）")
+    parser.add_argument(
+        "--index-tts-version",
+        choices=["2.5", "2"],
+        help="IndexTTS 模型版本（默认 2.5，对应 checkpoints/）",
+    )
+    parser.add_argument(
+        "--lang",
+        choices=DUB_LANG_CHOICES,
+        help="IndexTTS 朗读语言（默认自动判断）",
+    )
+    parser.add_argument(
+        "--text-track",
+        choices=["auto", "source", "target"],
+        help="使用字幕原文还是译文配音（默认自动，优先译文）",
+    )
+    parser.add_argument(
+        "--timing",
+        choices=["balanced", "none"],
+        help="时长贴合：balanced=变速贴合原字幕时间轴；none=不调整速度",
+    )
+    parser.add_argument(
+        "--max-speed",
+        type=float,
+        help="变速贴合的最大加速倍率（默认 2.0）",
+    )
+    mix_group = parser.add_mutually_exclusive_group()
+    mix_group.add_argument(
+        "--mix-original",
+        dest="mix_original",
+        action="store_true",
+        default=None,
+        help="配音与原视频声音混合，不替换原声",
+    )
+    mix_group.add_argument(
+        "--no-mix-original",
+        dest="mix_original",
+        action="store_false",
+        help="替换原视频声音",
+    )
+    parser.add_argument(
+        "--original-volume",
+        type=float,
+        help="混合时原声音量（0～1，默认沿用应用设置 0.25）",
+    )
+    rewrite_group = parser.add_mutually_exclusive_group()
+    rewrite_group.add_argument(
+        "--rewrite",
+        dest="rewrite",
+        action="store_const",
+        const=True,
+        default=None,
+        help="用当前 LLM 压缩过长的台词（仅用于配音）",
+    )
+    rewrite_group.add_argument(
+        "--no-rewrite",
+        dest="rewrite",
+        action="store_const",
+        const=False,
+        help="不压缩过长台词",
+    )
+    parser.add_argument("--no-cache", action="store_true", help="不使用分段配音缓存")
+    parser.add_argument("--quiet", action="store_true", help="不显示进度")
+    parser.add_argument("--audio-output", help="配音音轨输出文件（默认源文件旁 .dubbed.wav）")
+    parser.add_argument("-o", "--output", help="输出视频（有 --video 时）或音轨文件/目录")
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="cli.py",
@@ -962,6 +1127,8 @@ def build_parser():
             "  cli.py subtitle in.srt --translator bing --target-language en -o out.srt\n"
             "  cli.py synthesize video.mp4 -s sub.srt --subtitle-mode hard -o out.mp4\n"
             "  cli.py process video.mp4 --translator bing --target-language zh-Hans\n"
+            "  cli.py dub sub.srt --video video.mp4 --provider edge\n"
+            "  cli.py dub sub.srt --provider index-tts --ref-audio voice.wav\n"
             "  cli.py download <url> -o downloads\n"
             "  cli.py extract-hardsub video.mp4 -o out.srt\n"
         ),
@@ -999,6 +1166,10 @@ def build_parser():
     p.add_argument("--work-dir", help="中间文件目录（默认沿用应用设置的工作目录）")
     p.add_argument("-o", "--output", help="输出视频/字幕文件或目录")
     p.set_defaults(func=_cmd_process)
+
+    p = subparsers.add_parser("dub", help="根据字幕生成配音音轨，可选合入视频")
+    _add_dub_options(p)
+    p.set_defaults(func=_cmd_dub)
 
     p = subparsers.add_parser("download", help="从 URL 下载视频与字幕")
     p.add_argument("url", help="视频 URL")

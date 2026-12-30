@@ -6,6 +6,7 @@
 - QWEN3_ASR_HOME: Qwen3-Audio/ASR 项目目录
 - MOSS_ASR_HOME: MOSS-Transcribe-Diarize 项目目录
 - PADDLE_OCR_HOME: Paddle-OCR 项目目录
+- INDEX_TTS_HOME: Index-TTS 项目目录
 - VIDEO_CAPTIONER_PREP_HOME: 音频预处理目录，默认 ``<安装目录>/prep``
 
 未显式设置环境变量时，会优先根据模型目录向上查找桥接脚本所在的项目目录；
@@ -24,6 +25,7 @@ ENV_LOCAL_AI_ROOT = "VIDEO_CAPTIONER_LOCAL_AI_ROOT"
 ENV_QWEN3_ASR_HOME = "QWEN3_ASR_HOME"
 ENV_MOSS_ASR_HOME = "MOSS_ASR_HOME"
 ENV_PADDLE_OCR_HOME = "PADDLE_OCR_HOME"
+ENV_INDEX_TTS_HOME = "INDEX_TTS_HOME"
 ENV_PREP_HOME = "VIDEO_CAPTIONER_PREP_HOME"
 
 DEFAULT_LOCAL_AI_ROOT = r"C:\AI"
@@ -110,3 +112,17 @@ def resolve_paddle_ocr_home(explicit_dir: Optional[PathLike] = None) -> Path:
         return explicit
     root = _env_path(ENV_LOCAL_AI_ROOT) or Path(DEFAULT_LOCAL_AI_ROOT)
     return root / "Paddle-OCR"
+
+
+def resolve_index_tts_home(explicit_dir: Optional[PathLike] = None) -> Path:
+    """返回 Index-TTS 项目目录（含 indextts/、checkpoints/ 与独立 .venv）。
+
+    优先级：显式参数 > INDEX_TTS_HOME 环境变量 > 本地 AI 根目录下的 Index-TTS。
+    """
+    if explicit_dir:
+        return Path(str(explicit_dir)).expanduser()
+    explicit = _env_path(ENV_INDEX_TTS_HOME)
+    if explicit is not None:
+        return explicit
+    root = _env_path(ENV_LOCAL_AI_ROOT) or Path(DEFAULT_LOCAL_AI_ROOT)
+    return root / "Index-TTS"

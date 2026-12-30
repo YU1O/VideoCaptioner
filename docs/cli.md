@@ -87,6 +87,39 @@ cli.py process video.mp4 --translator bing --target-language zh-Hans
 
 输入是音频文件（mp3/wav/m4a/flac 等）时会自动跳过视频合成。
 
+### `dub` — 根据字幕生成配音音轨
+
+```powershell
+# Edge 免费音色，生成音轨并合入视频
+cli.py dub sub.srt --video video.mp4 --provider edge --voice zh-CN-XiaoxiaoNeural
+
+# 本地 IndexTTS 克隆音色
+cli.py dub sub.srt --video video.mp4 --provider index-tts --ref-audio voice.wav
+```
+
+| 选项 | 说明 |
+| --- | --- |
+| `subtitle` | 字幕文件（SRT / ASS / VTT / JSON，必填） |
+| `--video` | 可选；提供后同时生成 `.dubbed.mp4` |
+| `--provider` | `edge`（免费在线，免 Key）/ `index-tts`（本地克隆） |
+| `--voice` | Edge 音色 ID；本地克隆时也可填参考音频路径 |
+| `--ref-audio` | 本地 IndexTTS 参考音频（建议 5～15 秒清晰人声） |
+| `--index-tts-dir` | Index-TTS 项目目录（默认 `C:\AI\Index-TTS`） |
+| `--index-tts-version` | `2.5`（默认）或 `2` |
+| `--lang` | IndexTTS 朗读语言：`auto` / `zh` / `en` / `ja` / `es` / `ar` |
+| `--text-track` | `auto`（优先译文）/ `source` / `target` |
+| `--timing` | `balanced`（默认，按时长变速贴合）/ `none` |
+| `--max-speed` | 变速贴合最大加速倍率，默认 `2.0` |
+| `--mix-original` / `--no-mix-original` | 混入原声 / 替换原声 |
+| `--original-volume` | 混音时原声音量（`0`～`1`） |
+| `--rewrite` / `--no-rewrite` | 是否用当前 LLM 压缩过长台词（只改配音，不改字幕） |
+| `--audio-output` | 配音音轨输出路径（默认 `.dubbed.wav`） |
+| `--no-cache` | 不使用分段配音缓存 |
+| `-o, --output` | 输出视频（有 `--video` 时）或音轨文件/目录 |
+| `--quiet` | 不显示进度 |
+
+字幕中的 `[说话人]`、`说话人:`、`【说话人】` 标签会自动识别；当前 CLI 使用同一音色，多说话人分角色配音在核心配置中通过 `speaker_profiles` 提供。
+
 ### `download` — 从 URL 下载视频与字幕
 
 ```powershell

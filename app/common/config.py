@@ -419,6 +419,49 @@ class Config(QConfig):
         OptionsValidator([1, 2]),
     )
 
+    # ------------------- 配音配置 -------------------
+    dubbing_provider = OptionsConfigItem(
+        "Dubbing",
+        "Provider",
+        "edge",
+        OptionsValidator(["edge", "index_tts"]),
+    )
+    dubbing_edge_voice = ConfigItem(
+        "Dubbing", "EdgeVoice", "zh-CN-XiaoxiaoNeural"
+    )
+    dubbing_index_tts_dir = ConfigItem(
+        "Dubbing",
+        "IndexTtsDir",
+        "",
+    )
+    dubbing_index_tts_model = OptionsConfigItem(
+        "Dubbing",
+        "IndexTtsModel",
+        "2.5",
+        OptionsValidator(["2.5", "2"]),
+    )
+    dubbing_index_tts_ref_audio = ConfigItem(
+        "Dubbing", "IndexTtsRefAudio", ""
+    )
+    dubbing_index_tts_lang = OptionsConfigItem(
+        "Dubbing",
+        "IndexTtsLang",
+        "auto",
+        OptionsValidator(["auto", "ZH", "EN", "JA"]),
+    )
+    dubbing_fit_timing = ConfigItem(
+        "Dubbing", "FitTiming", True, BoolValidator()
+    )
+    dubbing_mix_original = ConfigItem(
+        "Dubbing", "MixOriginal", False, BoolValidator()
+    )
+    dubbing_original_volume = RangeConfigItem(
+        "Dubbing", "OriginalVolume", 25, RangeValidator(0, 100)
+    )
+    dubbing_rewrite_too_long = ConfigItem(
+        "Dubbing", "RewriteTooLong", False, BoolValidator()
+    )
+
     # ------------------- 更新配置 -------------------
     checkUpdateAtStartUp = ConfigItem(
         "Update", "CheckUpdateAtStartUp", True, BoolValidator()
