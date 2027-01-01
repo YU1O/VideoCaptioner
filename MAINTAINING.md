@@ -45,7 +45,7 @@ python -m unittest discover -s tests -p "test_*.py"
 - 当前基线：16 个测试文件、225 项测试通过（2027-01-01，Windows 安装版运行时，约 6.6 秒）。
 - 测试使用标准库 `unittest` 和 mock，不调用真实模型与外部 API；涉及字幕合成的用例需要 `ffmpeg`。
 - 新建环境时先安装 Python 3.13 依赖（`pip install -r requirements.txt`），并确保 `ffmpeg` 可用。
-- `.github/workflows/tests.yml` 会在推送到 `local-asr-bridge` 或向其发 PR 时执行同一套测试；`docker-*.yml` 是继承自上游的 Docker 流程，仍只监听 `master`，与日常开发分支无关。
+- `.github/workflows/tests.yml` 会在推送到 `local-asr-bridge` 或向其发 PR 时执行同一套测试；继承自上游的 Docker 工作流已移除（当前 Docker 流程不可用且定时任务无意义）。
 
 ## 日常修改流程
 
