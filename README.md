@@ -15,7 +15,7 @@
 > - 配音：支持 Edge、本地 IndexTTS 2.0/2.5（声音克隆）、SiliconFlow、Gemini、OpenAI 兼容 TTS，支持多说话人、文本朗读、音色预设与通用音色设计；
 > - 其他：回迁新版下载引擎、字幕样式与单遍圆角字幕合成，并修复多项字幕处理与界面稳定性问题。
 >
-> 详细改动与上游回迁记录见 [docs/fork-upstream.md](./docs/fork-upstream.md)，命令行薄适配层用法见 [docs/cli.md](./docs/cli.md)。
+> 详细改动与上游回迁记录见 [docs/fork-upstream.md](./docs/fork-upstream.md)，命令行薄适配层用法见 [docs/cli.md](./docs/cli.md)，日常开发、测试与安装版同步流程见 [MAINTAINING.md](./MAINTAINING.md)。
 
 ## 📖 项目介绍
 
@@ -43,6 +43,18 @@
 
 
 ## 🧪 测试
+
+### 单元测试
+
+仓库自带 `tests/` 单元测试（16 个文件、225 项）。在仓库根目录运行：
+
+```powershell
+.\scripts\test.ps1
+```
+
+脚本默认优先使用 `C:\Tools\VideoCaptioner\runtime\python.exe`，也可通过 `-Python` 指定其他 Python 3.13 环境；推送到 `local-asr-bridge` 时 CI 会执行同一套测试。完整说明见 [MAINTAINING.md](./MAINTAINING.md)。
+
+### 效果测试
 
 全流程处理一个14分钟1080P的 [B站英文 TED 视频](https://www.bilibili.com/video/BV1jT411X7Dz)，调用本地 Whisper 模型进行语音识别，使用 `gpt-4o-mini` 模型优化和翻译为中文，总共消耗时间约 **4 分钟**。
 

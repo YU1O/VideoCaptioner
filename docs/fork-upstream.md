@@ -467,3 +467,11 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
 - `app\core\subtitle\rounded_renderer.py`：圆角字幕合成改为两遍内存渲染。第一遍只渲染到内存取包围盒，确定所有字幕共用的垂直带（进度 0～15%），不写全帧 PNG；第二遍按该带直接裁剪并保存 `sub_*.png`（进度 15～30%），不再产生 `full_*.png` 全帧落盘、回读和二次编码。空白帧、重叠字幕合成帧、ffconcat 时间轴、overlay 位置和 FFmpeg 编码参数保持不变。
 - 测试与验证：`tests\test_rounded_renderer.py` 增加保存文件名监控，断言全程未保存 `full_*` 文件且 `sub_*.png` 尺寸仍为 1280×60；80 条 1280×720 字幕图片准备阶段实测约 1.35 秒降至 0.61 秒；全量 225 项测试通过；已同步安装版。
 
+## 2027-01-01 维护与测试规范化
+
+- 新增 `scripts\test.ps1`：统一单元测试入口，默认优先使用 `C:\Tools\VideoCaptioner\runtime\python.exe`，支持 `-Python`、`VIDEO_CAPTIONER_PYTHON`、仓库 `.venv`/`venv` 和 PATH 回退；设置 `PYTHONDONTWRITEBYTECODE=1`，执行 `unittest discover -s tests -p "test_*.py"`。
+- 新增 `MAINTAINING.md`：整理仓库/运行环境、测试命令、日常提交流程、安装版同步、上游回迁边界和提交前检查清单；详细上游记录仍保留在本文件。
+- 新增 `.github\workflows\tests.yml`：在推送或 PR 到 `local-asr-bridge` 时用 Python 3.13 安装依赖并执行全量单元测试；继承自上游的 Docker 工作流保持原样（仍只监听 `master`）。
+- 完善 `.gitignore`（递归 `__pycache__/`、`.venv/`、`venv/`、测试/缓存目录等），并在 `README.md` 增加单元测试运行方式和维护文档入口。
+- 测试与验证：`scripts\test.ps1` 默认和显式 `-Python` 两种方式均通过，全量 16 个测试文件、225 项测试通过。
+
