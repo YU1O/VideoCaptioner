@@ -1,6 +1,6 @@
 # 本地 Fork 维护与上游回迁说明
 
-这个仓库是 `WEIFENG2333/VideoCaptioner` 的个人定制版本，基于上游 `v1.3.3` 改造，长期分支为 `local-asr-bridge`。
+这个仓库是 `WEIFENG2333/VideoCaptioner` 的个人定制版本，基于上游 `v1.3.3` 改造，长期分支为 `local-bridge`。
 
 本地版本主要增加了 Qwen3-ASR / MOSS-Transcribe-Diarize 的本地桥接和音频预处理支持，同时保留了一些从上游主分支回迁的修复和功能。后续跟上游更新时按“按需挑选、逐个验证”的方式处理，不直接 merge/rebase 整个上游分支。
 
@@ -11,7 +11,7 @@
 - 远程仓库：
   - `origin`：`https://github.com/YU1O/VideoCaptioner.git`
   - `upstream`：`https://github.com/WEIFENG2333/VideoCaptioner.git`（推送地址已设为 `no_push`）
-- 主分支：`local-asr-bridge`
+- 主分支：`local-bridge`
 - 本地基线标签：`local-2026-12-28`（`dc7b46c`）
 - 上游参考版本：`v1.4.1`、`v1.4.2`；上游 `v2.0.0`（2026-12-30）已选择性审查，因架构重写不整体跟踪
 - 注意：本地 fork 历史和上游仓库没有共同 merge-base（上游历史经过重写），不要用 `v1.3.3..v1.4.2` 统计上游提交；按相邻上游发布 tag 对比，或用 `git diff v1.3.3 v1.4.2` 看文件差异。
@@ -25,7 +25,7 @@
 | 上游基线 | `df59289`（对应上游 `v1.3.3`，2025-03-03；本地 `v1.3.3` 树哈希与之一致） |
 | 已筛选到 | 上游 `v2.0.0`（2026-12-30）；含 `v1.4.2..v2.0.0` 全部 104 个提交，其中上次已覆盖到 `95842ec` |
 | 上次筛选日期 | 2026-12-30 |
-| 本地对应提交 | `local-asr-bridge` 最新提交（最近一批：本地 CLI 薄适配层与 Faster Whisper auto 设备对齐） |
+| 本地对应提交 | `local-bridge` 最新提交（最近一批：本地 CLI 薄适配层与 Faster Whisper auto 设备对齐） |
 | 下次筛选命令 | `git -C C:\Projects\VideoCaptioner -c http.proxy=http://127.0.0.1:7897 fetch upstream --tags`，然后 `git -C C:\Projects\VideoCaptioner log --no-merges --reverse --oneline v2.0.0..upstream/master` |
 
 每次筛选完成后，把“已筛选到”更新为新的 `upstream/master` 提交（并记录日期、本地对应提交和本次结论）；如果上游历史再次被重写，则先按新的上游 tag/树核对基线。
@@ -348,12 +348,12 @@ git -C $repo show <commit> -- <path>
 - 先用 `git show <commit>` 确认改动文件路径。若正好是本地现有的 `app\...` 路径且本地未大改，可尝试 `git cherry-pick -x <commit>`；上游 `v1.4.x` 重构后的提交使用 `videocaptioner\...` 路径，需手动移植到当前 `app\` 对应文件。
 - 上游 `v1.4.x` 做了目录重构（`app\` 迁到 `videocaptioner\ui\` 和 `videocaptioner\core\`），不能直接整体 merge/rebase。遇到路径迁移的提交，用 `git show v1.4.2:<new_path>` 对照新文件，把需要的 hunks 手动移植到当前 `app\` 结构。
 - 涉及本地 ASR 桥接改动过的文件时，先对照 `git diff v1.3.3..HEAD -- <file>`，避免覆盖本地定制。
-- 建议每次回迁在临时分支进行并验证后再合回 `local-asr-bridge`：
+- 建议每次回迁在临时分支进行并验证后再合回 `local-bridge`：
 
 ```powershell
 git -C $repo switch -c port/<topic>
 # cherry-pick 或手动修改并提交
-git -C $repo switch local-asr-bridge
+git -C $repo switch local-bridge
 git -C $repo merge --ff-only port/<topic>
 ```
 
@@ -373,7 +373,7 @@ git -C $repo merge --ff-only port/<topic>
 ### 5. 提交与推送
 
 ```powershell
-git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
+git -C C:\Projects\VideoCaptioner push origin local-bridge
 ```
 
 回迁完成后可再打一个本地基线标签（例如 `local-YYYY-MM-DD`）并推送，方便以后对比上游。
@@ -471,9 +471,10 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
 
 - 新增 `scripts\test.ps1`：统一单元测试入口，默认优先使用 `C:\Tools\VideoCaptioner\runtime\python.exe`，支持 `-Python`、`VIDEO_CAPTIONER_PYTHON`、仓库 `.venv`/`venv` 和 PATH 回退；设置 `PYTHONDONTWRITEBYTECODE=1`，执行 `unittest discover -s tests -p "test_*.py"`。
 - 新增 `MAINTAINING.md`：整理仓库/运行环境、测试命令、日常提交流程、安装版同步、上游回迁边界和提交前检查清单；详细上游记录仍保留在本文件。
-- 新增 `.github\workflows\tests.yml`：在推送或 PR 到 `local-asr-bridge` 时用 Python 3.13 安装依赖并执行全量单元测试；继承自上游的 Docker 工作流（`docker-image.yml`、`docker-publish.yml`）已移除（当前 Docker 流程不可用且每日定时任务会无意义运行）。
+- 新增 `.github\workflows\tests.yml`：在推送或 PR 到 `local-bridge` 时用 Python 3.13 安装依赖并执行全量单元测试；继承自上游的 Docker 工作流（`docker-image.yml`、`docker-publish.yml`）已移除（当前 Docker 流程不可用且每日定时任务会无意义运行）。
 - 完善 `.gitignore`（递归 `__pycache__/`、`.venv/`、`venv/`、测试/缓存目录等），并在 `README.md` 增加单元测试运行方式和维护文档入口。
 - 测试与验证：`scripts\test.ps1` 默认和显式 `-Python` 两种方式均通过，全量 16 个测试文件、225 项测试通过。
 - CI 首轮 Linux 验证补充：`requirements.txt` 显式补充 `httpx>=0.27.0`（代码有直接导入，不再依赖 `openai` 传递）；`tests\test_voice_design.py` 按平台构造 `.venv` 解释器路径，`tests\test_subtitle_style.py` 用临时目录验证 `微软雅黑` 字体别名解析，`tests\test_backport_companions.py` 模拟 `os.startfile` 以在非 Windows 环境验证 `explorer /select,` 参数，不再依赖 Windows 已安装字体或系统接口。
 - 清理历史命名：将 `app\core\utils\test_opanai.py` 重命名为 `app\core\utils\openai_utils.py`（函数名保持不变），同步更新 `app\thread\subtitle_thread.py`、`app\view\setting_interface.py`、`tests\test_ported_small_features.py` 的导入与 patch 路径；全量 225 项测试通过，并同步安装版（清理旧 `test_opanai.py`）后验证运行时导入。
+- 将长期开发分支 `local-asr-bridge` 重命名为 `local-bridge`：同步更新 GitHub 默认分支、本地跟踪、CI 触发分支、README 和文档引用，并删除旧远端分支。
 

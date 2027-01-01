@@ -7,7 +7,7 @@
 - 开发仓库：`C:\Projects\VideoCaptioner`
 - 安装运行目录：`C:\Tools\VideoCaptioner`
 - 安装版 Python 运行时：`C:\Tools\VideoCaptioner\runtime\python.exe`（Python 3.13，已装齐项目依赖）
-- 工作分支：`local-asr-bridge`
+- 工作分支：`local-bridge`
 - 远程仓库：
   - `origin`：`https://github.com/YU1O/VideoCaptioner.git`（日常推送目标）
   - `upstream`：`https://github.com/WEIFENG2333/VideoCaptioner.git`（只读参考，推送地址为 `no_push`）
@@ -45,7 +45,7 @@ python -m unittest discover -s tests -p "test_*.py"
 - 当前基线：16 个测试文件、225 项测试通过（2027-01-01，Windows 安装版运行时，约 6.6 秒）。
 - 测试使用标准库 `unittest` 和 mock，不调用真实模型与外部 API；涉及字幕合成的用例需要 `ffmpeg`。
 - 新建环境时先安装 Python 3.13 依赖（`pip install -r requirements.txt`），并确保 `ffmpeg` 可用。
-- `.github/workflows/tests.yml` 会在推送到 `local-asr-bridge` 或向其发 PR 时执行同一套测试；继承自上游的 Docker 工作流已移除（当前 Docker 流程不可用且定时任务无意义）。
+- `.github/workflows/tests.yml` 会在推送到 `local-bridge` 或向其发 PR 时执行同一套测试；继承自上游的 Docker 工作流已移除（当前 Docker 流程不可用且定时任务无意义）。
 
 ## 日常修改流程
 
@@ -53,7 +53,7 @@ python -m unittest discover -s tests -p "test_*.py"
 2. 修改代码或文档；不要创建 backup 备份目录/文件，git 本身就是历史记录。
 3. 运行 `.\scripts\test.ps1`，确认全量测试通过。
 4. 检查 `git diff` 后提交，提交信息沿用现有风格（`feat:` / `fix:` / `docs:` / `perf:` / `tweak:` + 中文摘要）。
-5. 推送到 `origin` 当前分支：`git push origin local-asr-bridge`。
+5. 推送到 `origin` 当前分支：`git push origin local-bridge`。
 
 ## 同步到安装版
 

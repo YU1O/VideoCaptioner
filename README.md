@@ -52,7 +52,7 @@
 .\scripts\test.ps1
 ```
 
-脚本默认优先使用 `C:\Tools\VideoCaptioner\runtime\python.exe`，也可通过 `-Python` 指定其他 Python 3.13 环境；推送到 `local-asr-bridge` 时 CI 会执行同一套测试。完整说明见 [MAINTAINING.md](./MAINTAINING.md)。
+脚本默认优先使用 `C:\Tools\VideoCaptioner\runtime\python.exe`，也可通过 `-Python` 指定其他 Python 3.13 环境；推送到 `local-bridge` 时 CI 会执行同一套测试。完整说明见 [MAINTAINING.md](./MAINTAINING.md)。
 
 ### 效果测试
 

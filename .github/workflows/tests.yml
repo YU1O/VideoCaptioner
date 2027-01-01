@@ -2,9 +2,9 @@ name: Tests
 
 on:
   push:
-    branches: [ "local-asr-bridge" ]
+    branches: [ "local-bridge" ]
   pull_request:
-    branches: [ "local-asr-bridge" ]
+    branches: [ "local-bridge" ]
 
 jobs:
   unittest:
