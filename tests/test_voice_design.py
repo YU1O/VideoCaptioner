@@ -117,7 +117,10 @@ class VoiceDesignRegistryTests(unittest.TestCase):
     def test_qwen_runtime_resolution_and_readiness(self):
         with tempfile.TemporaryDirectory() as tmp:
             home = Path(tmp) / "Qwen3-Audio" / "TTS"
-            python = home.parent / ".venv" / "Scripts" / "python.exe"
+            if os.name == "nt":
+                python = home.parent / ".venv" / "Scripts" / "python.exe"
+            else:
+                python = home.parent / ".venv" / "bin" / "python"
             python.parent.mkdir(parents=True)
             python.write_text("", encoding="utf-8")
             model = home / "models" / "Qwen3-TTS-12Hz-1.7B-VoiceDesign"

@@ -1,5 +1,6 @@
 ﻿requests>=2.34.2
 openai
+httpx>=0.27.0
 retry
 PyQt5
 PyQt-Fluent-Widgets

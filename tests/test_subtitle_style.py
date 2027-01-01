@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -10,6 +11,7 @@ from PIL import Image
 
 from app.core.bk_asr.asr_data import ASRData, ASRDataSeg
 from app.core.entities import SubtitleLayoutEnum
+from app.core.subtitle import font_utils
 from app.core.subtitle.font_utils import get_font, resolve_font_path
 from app.core.subtitle.rounded_renderer import render_preview
 from app.core.subtitle.style_manager import (
@@ -146,8 +148,19 @@ class StyleRenderingTest(unittest.TestCase):
         self.assertGreater(len(lines), 1)
 
     def test_legacy_chinese_font_alias_resolves(self):
-        path = resolve_font_path("微软雅黑")
-        self.assertTrue(path and Path(path).is_file())
+        with tempfile.TemporaryDirectory() as tmp:
+            font_dir = Path(tmp)
+            alias_file = font_dir / "msyh.ttc"
+            alias_file.write_bytes(b"")
+            with mock.patch.object(
+                font_utils, "_get_system_font_dirs", return_value=(font_dir,)
+            ):
+                resolve_font_path.cache_clear()
+                try:
+                    path = resolve_font_path("微软雅黑")
+                finally:
+                    resolve_font_path.cache_clear()
+            self.assertEqual(Path(path).resolve(), alias_file.resolve())
 
     def test_rounded_preview_generates_image(self):
         with tempfile.TemporaryDirectory() as tmp:

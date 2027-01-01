@@ -474,4 +474,5 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
 - 新增 `.github\workflows\tests.yml`：在推送或 PR 到 `local-asr-bridge` 时用 Python 3.13 安装依赖并执行全量单元测试；继承自上游的 Docker 工作流保持原样（仍只监听 `master`）。
 - 完善 `.gitignore`（递归 `__pycache__/`、`.venv/`、`venv/`、测试/缓存目录等），并在 `README.md` 增加单元测试运行方式和维护文档入口。
 - 测试与验证：`scripts\test.ps1` 默认和显式 `-Python` 两种方式均通过，全量 16 个测试文件、225 项测试通过。
+- CI 首轮 Linux 验证补充：`requirements.txt` 显式补充 `httpx>=0.27.0`（代码有直接导入，不再依赖 `openai` 传递）；`tests\test_voice_design.py` 按平台构造 `.venv` 解释器路径，`tests\test_subtitle_style.py` 用临时目录验证 `微软雅黑` 字体别名解析，不再依赖 Windows 已安装字体。
 
