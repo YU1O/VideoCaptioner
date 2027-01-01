@@ -41,7 +41,7 @@
 python -m unittest discover -s tests -p "test_*.py"
 ```
 
-- 测试只收集 `tests/` 下的 `test_*.py`，不会误收 `app/core/utils/test_opanai.py` 这类手动 API 测试函数。
+- 测试只收集 `tests/` 下的 `test_*.py`；手动 API 辅助模块位于 `app/core/utils/openai_utils.py`，不参与自动测试收集。
 - 当前基线：16 个测试文件、225 项测试通过（2027-01-01，Windows 安装版运行时，约 6.6 秒）。
 - 测试使用标准库 `unittest` 和 mock，不调用真实模型与外部 API；涉及字幕合成的用例需要 `ffmpeg`。
 - 新建环境时先安装 Python 3.13 依赖（`pip install -r requirements.txt`），并确保 `ffmpeg` 可用。

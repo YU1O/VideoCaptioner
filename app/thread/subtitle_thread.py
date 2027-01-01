@@ -19,7 +19,7 @@ from app.core.subtitle_processor.summarization import SubtitleSummarizer
 from app.core.subtitle_processor.optimize import SubtitleOptimizer
 from app.core.subtitle_processor.translate import TranslatorFactory, TranslatorType
 from app.core.utils.logger import setup_logger
-from app.core.utils.test_opanai import test_openai
+from app.core.utils.openai_utils import test_openai
 from app.core.storage.cache_manager import ServiceUsageManager
 from app.core.storage.database import DatabaseManager
 from app.config import CACHE_PATH

@@ -208,7 +208,7 @@
 
 - `8b1a347` 下拉框搜索自动完成：`app\components\EditComboBoxSettingCard.py` 加入 `QCompleter`（不区分大小写、包含匹配），`addItems` 同步更新 `self.items`，初始化/添加/重置选项后重建 completer。
 - `fdab06b` 视频文件名上下文（仅字幕任务部分；同提交的 `rounded_renderer` 改动依赖未移植的新样式系统，跳过）：`app\thread\subtitle_thread.py` 优先用 `video_path`、否则用 `subtitle_path` 作为任务上下文文件名；在自定义提示词前注入文件名上下文，优化和翻译都会带上。
-- `9e6843f` + `2eecfa4` 模型列表排序（实际来源是 `9e6843f` 的模型过滤/权重逻辑，`2eecfa4` 仅补充 Gemini 3 和豆包权重）：`app\core\utils\test_opanai.py` 提取 `get_model_weight`，权重为 `gpt-5/claude-4/gemini-2/gemini-3`=10、`gpt-4`=5、`deepseek/glm/qwen/doubao`=3；同时过滤 `tts/transcribe/realtime/embedding/vision/audio/search/text-/image/whisper/gpt-3.5/gpt-4-` 等非文本模型。
+- `9e6843f` + `2eecfa4` 模型列表排序（实际来源是 `9e6843f` 的模型过滤/权重逻辑，`2eecfa4` 仅补充 Gemini 3 和豆包权重）：`app\core\utils\openai_utils.py`（原 `test_opanai.py`）提取 `get_model_weight`，权重为 `gpt-5/claude-4/gemini-2/gemini-3`=10、`gpt-4`=5、`deepseek/glm/qwen/doubao`=3；同时过滤 `tts/transcribe/realtime/embedding/vision/audio/search/text-/image/whisper/gpt-3.5/gpt-4-` 等非文本模型。
 - `059d696` 版本检查重构（适配本地存储并兼容线上旧接口）：新增 `app\thread\version_checker_thread.py`，删除旧 `version_manager_thread.py`；`app\core\storage\models.py` 新增 `key_value_cache` 表，`cache_manager.py` 新增 `KeyValueCacheStore`/`get_version_state_cache()` 保存公告和版本已读状态（不随推理缓存开关关闭）。版本接口同时兼容新字段 `latest_version/update_required` 与线上仍在返回的旧字段 `version/force_update`、`history.available`，不再读取或执行远端 `update_code`；主窗口改为 `VersionChecker`，需要更新时提示并禁用主页/批量处理入口。
 - 新增 `tests\test_ported_small_features.py` 覆盖模型过滤排序、键值缓存过期、版本接口新旧字段兼容/公告去重/无远端代码执行、文件名提示词拼接。
 
@@ -475,4 +475,5 @@ git -C C:\Projects\VideoCaptioner push origin local-asr-bridge
 - 完善 `.gitignore`（递归 `__pycache__/`、`.venv/`、`venv/`、测试/缓存目录等），并在 `README.md` 增加单元测试运行方式和维护文档入口。
 - 测试与验证：`scripts\test.ps1` 默认和显式 `-Python` 两种方式均通过，全量 16 个测试文件、225 项测试通过。
 - CI 首轮 Linux 验证补充：`requirements.txt` 显式补充 `httpx>=0.27.0`（代码有直接导入，不再依赖 `openai` 传递）；`tests\test_voice_design.py` 按平台构造 `.venv` 解释器路径，`tests\test_subtitle_style.py` 用临时目录验证 `微软雅黑` 字体别名解析，`tests\test_backport_companions.py` 模拟 `os.startfile` 以在非 Windows 环境验证 `explorer /select,` 参数，不再依赖 Windows 已安装字体或系统接口。
+- 清理历史命名：将 `app\core\utils\test_opanai.py` 重命名为 `app\core\utils\openai_utils.py`（函数名保持不变），同步更新 `app\thread\subtitle_thread.py`、`app\view\setting_interface.py`、`tests\test_ported_small_features.py` 的导入与 patch 路径；全量 225 项测试通过，并同步安装版（清理旧 `test_opanai.py`）后验证运行时导入。
 

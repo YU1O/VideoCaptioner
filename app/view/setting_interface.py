@@ -27,7 +27,7 @@ from app.components.LineEditSettingCard import LineEditSettingCard
 from app.config import AUTHOR, FEEDBACK_URL, HELP_URL, RELEASE_URL, VERSION, YEAR
 from app.core.entities import LLMServiceEnum, TranscribeModelEnum, TranslatorServiceEnum
 from app.core.storage.cache_manager import set_cache_enabled
-from app.core.utils.test_opanai import get_openai_models, test_openai
+from app.core.utils.openai_utils import get_openai_models, test_openai
 from app.components.MySettingCard import ComboBoxSettingCard as MyComboBoxSettingCard
 
 

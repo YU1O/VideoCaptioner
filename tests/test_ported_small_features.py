@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.core.bk_asr.whisper_cpp import WhisperCppASR
 from app.core.storage.cache_manager import KeyValueCacheStore
 from app.core.storage.database import DatabaseManager
-from app.core.utils.test_opanai import get_model_weight, get_openai_models
+from app.core.utils.openai_utils import get_model_weight, get_openai_models
 from app.thread.subtitle_thread import build_custom_prompt
 
 
@@ -47,7 +47,7 @@ class ModelListTest(unittest.TestCase):
             )
         )
         with patch(
-            "app.core.utils.test_opanai.openai.OpenAI", return_value=client
+            "app.core.utils.openai_utils.openai.OpenAI", return_value=client
         ):
             result = get_openai_models("https://example/v1", "key")
 
