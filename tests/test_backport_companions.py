@@ -205,8 +205,8 @@ class SoftSubtitleAndPlatformUtilsTest(unittest.TestCase):
         import app.core.utils.platform_utils as pu
 
         with patch.object(pu.platform, "system", return_value="Windows"), patch.object(
-            pu.subprocess, "Popen"
-        ) as popen:
+            pu.os, "startfile", create=True
+        ), patch.object(pu.subprocess, "Popen") as popen:
             pu.reveal_in_explorer(r"C:\tmp\subtitle.srt")
             args = popen.call_args.args[0]
             self.assertEqual(args[0], "explorer")
